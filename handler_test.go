@@ -5,6 +5,7 @@ package collector
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,6 +73,10 @@ func TestHandleServesOneClaimAsOneResult(t *testing.T) {
 	}
 	if result.Claim.GenerationID != "grafana:generation-9" {
 		t.Fatalf("claim echo generation = %q, want the request claim", result.Claim.GenerationID)
+	}
+	if !strings.HasPrefix(result.Generation.FreshnessHint, "grafana_observed_metadata:") ||
+		len(result.Generation.FreshnessHint) != len("grafana_observed_metadata:")+64 {
+		t.Fatalf("generation freshness_hint = %q, want grafana_observed_metadata:<64-hex-sha256>", result.Generation.FreshnessHint)
 	}
 	if len(result.Facts) == 0 {
 		t.Fatal("result carries no facts, want emitted evidence")
@@ -352,6 +357,9 @@ func TestHandleMapsProviderFailure(t *testing.T) {
 	}
 	if len(result.Statuses) != 1 || result.Statuses[0].FailureClass != string(transport.FailureRetryable) {
 		t.Fatalf("result statuses = %+v, want one retryable failure", result.Statuses)
+	}
+	if result.Generation.FreshnessHint != "" {
+		t.Fatalf("provider outage freshness_hint = %q, want empty", result.Generation.FreshnessHint)
 	}
 }
 
