@@ -147,9 +147,8 @@ func (h Handler) terminalResult(claim sdk.Claim, started time.Time, class string
 		State:           sdk.ResultTerminal,
 		Claim:           claim,
 		Generation: sdk.Generation{
-			ID:            claim.GenerationID,
-			ObservedAt:    started,
-			FreshnessHint: "grafana_observed_metadata",
+			ID:         claim.GenerationID,
+			ObservedAt: started,
 		},
 		Statuses: []sdk.Status{{
 			Class:           sdk.StatusFailure,
