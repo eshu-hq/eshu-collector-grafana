@@ -33,7 +33,7 @@ func testClaim() sdk.Claim {
 }
 
 func testGrant() grant.Grant {
-	now := time.Now().UTC()
+	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
 	return grant.Grant{
 		ProducerID: grant.ProducerID,
 		Version:    grant.Version,
@@ -42,6 +42,8 @@ func testGrant() grant.Grant {
 			{Kind: "observability.source_instance", SchemaVersions: []string{"1.0.0"}},
 			{Kind: "observability.observed_dashboard", SchemaVersions: []string{"1.0.0"}},
 			{Kind: "observability.observed_rule", SchemaVersions: []string{"1.0.0"}},
+			{Kind: "observability.contact_point", SchemaVersions: []string{"1.0.0"}},
+			{Kind: "observability.active_alert", SchemaVersions: []string{"1.0.0"}},
 			{Kind: "observability.coverage_warning", SchemaVersions: []string{"1.0.0"}},
 		},
 		IssuedAt:  now,
@@ -89,8 +91,8 @@ func TestParseRequestAcceptsAFullHostRequest(t *testing.T) {
 	if request.Claim.GenerationID != "grafana:generation-9" {
 		t.Fatalf("claim generation = %q, want the request claim", request.Claim.GenerationID)
 	}
-	if len(request.Grant.Kinds) != 4 {
-		t.Fatalf("grant kinds = %d, want the four delivered kinds", len(request.Grant.Kinds))
+	if len(request.Grant.Kinds) != 6 {
+		t.Fatalf("grant kinds = %d, want the six delivered kinds", len(request.Grant.Kinds))
 	}
 }
 

@@ -187,6 +187,7 @@ func TestHandleFailsClosedWithoutAnInstanceBinding(t *testing.T) {
 	t.Parallel()
 
 	handler := Handler{
+		Now: func() time.Time { return time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC) },
 		Getenv: func(key string) string {
 			if key == "GRAFANA_TOKEN" {
 				return "test-token"
@@ -223,6 +224,7 @@ func TestHandleFallsBackToClaimInstanceID(t *testing.T) {
 	t.Parallel()
 
 	handler := Handler{
+		Now: func() time.Time { return time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC) },
 		Getenv: func(key string) string {
 			if key == "GRAFANA_TOKEN" {
 				return "test-token"
@@ -290,6 +292,7 @@ func TestHandleFailsClosedOnSourceConstruction(t *testing.T) {
 	t.Parallel()
 
 	handler := Handler{
+		Now: func() time.Time { return time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC) },
 		Getenv: func(key string) string {
 			if key == CollectorInstanceIDEnv {
 				return "collector-grafana"

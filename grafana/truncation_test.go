@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -21,8 +22,10 @@ func TestHTTPClientMarksTruncatedSearchResourcesWhenLimitExceeded(t *testing.T) 
 	// datasources and alert rules.
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/datasources", "/api/v1/provisioning/alert-rules":
+		case "/api/datasources", "/api/v1/provisioning/alert-rules", "/api/v1/provisioning/contact-points", "/api/alertmanager/grafana/api/v2/alerts":
 			writeJSON(t, w, []map[string]any{})
+		case "/api/v1/provisioning/policies":
+			writeJSON(t, w, map[string]any{})
 		case "/api/search":
 			if r.URL.Query().Get("page") == "2" {
 				writeJSON(t, w, []map[string]any{
@@ -35,6 +38,10 @@ func TestHTTPClientMarksTruncatedSearchResourcesWhenLimitExceeded(t *testing.T) 
 				{"uid": "dash-2", "type": "dash-db", "title": "Two"},
 			})
 		default:
+			if strings.HasPrefix(r.URL.Path, "/api/dashboards/uid/") {
+				writeJSON(t, w, map[string]any{"meta": map[string]any{}, "dashboard": map[string]any{}})
+				return
+			}
 			t.Fatalf("unexpected request path %q", r.URL.Path)
 		}
 	}))
@@ -78,14 +85,20 @@ func TestHTTPClientNoTruncationWarningForSearchAtExactLimit(t *testing.T) {
 	// no truncation warning must fire.
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/datasources", "/api/v1/provisioning/alert-rules":
+		case "/api/datasources", "/api/v1/provisioning/alert-rules", "/api/v1/provisioning/contact-points", "/api/alertmanager/grafana/api/v2/alerts":
 			writeJSON(t, w, []map[string]any{})
+		case "/api/v1/provisioning/policies":
+			writeJSON(t, w, map[string]any{})
 		case "/api/search":
 			writeJSON(t, w, []map[string]any{
 				{"uid": "dash-1", "type": "dash-db", "title": "One"},
 				{"uid": "dash-2", "type": "dash-db", "title": "Two"},
 			})
 		default:
+			if strings.HasPrefix(r.URL.Path, "/api/dashboards/uid/") {
+				writeJSON(t, w, map[string]any{"meta": map[string]any{}, "dashboard": map[string]any{}})
+				return
+			}
 			t.Fatalf("unexpected request path %q", r.URL.Path)
 		}
 	}))
@@ -125,8 +138,10 @@ func TestHTTPClientMarksTruncatedDatasourcesWhenLimitExceeded(t *testing.T) {
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/search", "/api/v1/provisioning/alert-rules":
+		case "/api/search", "/api/v1/provisioning/alert-rules", "/api/v1/provisioning/contact-points", "/api/alertmanager/grafana/api/v2/alerts":
 			writeJSON(t, w, []map[string]any{})
+		case "/api/v1/provisioning/policies":
+			writeJSON(t, w, map[string]any{})
 		case "/api/datasources":
 			writeJSON(t, w, []map[string]any{
 				{"uid": "ds-1", "name": "ds-1", "type": "prometheus"},
@@ -169,8 +184,10 @@ func TestHTTPClientMarksTruncatedAlertRulesWhenLimitExceeded(t *testing.T) {
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/search", "/api/datasources":
+		case "/api/search", "/api/datasources", "/api/v1/provisioning/contact-points", "/api/alertmanager/grafana/api/v2/alerts":
 			writeJSON(t, w, []map[string]any{})
+		case "/api/v1/provisioning/policies":
+			writeJSON(t, w, map[string]any{})
 		case "/api/v1/provisioning/alert-rules":
 			writeJSON(t, w, []map[string]any{
 				{"uid": "rule-1", "title": "rule-1"},
@@ -232,8 +249,10 @@ func TestHTTPClientNoTruncationWarningAtOrUnderLimit(t *testing.T) {
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
-				case "/api/search", "/api/v1/provisioning/alert-rules":
+				case "/api/search", "/api/v1/provisioning/alert-rules", "/api/v1/provisioning/contact-points", "/api/alertmanager/grafana/api/v2/alerts":
 					writeJSON(t, w, []map[string]any{})
+				case "/api/v1/provisioning/policies":
+					writeJSON(t, w, map[string]any{})
 				case "/api/datasources":
 					writeJSON(t, w, dsPayload)
 				default:

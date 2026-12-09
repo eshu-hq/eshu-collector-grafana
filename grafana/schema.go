@@ -10,10 +10,10 @@ import (
 	"github.com/eshu-hq/eshu-sdk/factschema"
 )
 
-// SchemaVersionV1 is the first observability evidence schema. All four
+// SchemaVersionV1 is the first observability evidence schema. All six
 // emitted kinds are at 1.0.0 today (EXTRACTION_PREP census §4).
 //
-// P1 SDK GAP: the published factschema v0.1.0-rc.5 module exposes the fact
+// P1 SDK GAP: the published factschema v0.1.0-rc.21 module exposes the fact
 // kind strings (factschema.FactKindObservability*) and the contract payload
 // encoders, but no per-kind schema-version map and no ValidateSchemaVersion
 // admission helper (compare go/internal/facts/observability.go
@@ -33,6 +33,13 @@ const KindObservedDashboard = factschema.FactKindObservabilityObservedDashboard
 // KindObservedRule identifies live Grafana alert-rule observations.
 const KindObservedRule = factschema.FactKindObservabilityObservedRule
 
+// KindContactPoint identifies live Grafana notification contact points and
+// routing policies.
+const KindContactPoint = factschema.FactKindObservabilityContactPoint
+
+// KindActiveAlert identifies live Grafana firing, pending, or suppressed alerts.
+const KindActiveAlert = factschema.FactKindObservabilityActiveAlert
+
 // KindCoverageWarning identifies source-local coverage warnings.
 const KindCoverageWarning = factschema.FactKindObservabilityCoverageWarning
 
@@ -40,6 +47,8 @@ var emittedKinds = map[string]struct{}{
 	KindSourceInstance:    {},
 	KindObservedDashboard: {},
 	KindObservedRule:      {},
+	KindContactPoint:      {},
+	KindActiveAlert:       {},
 	KindCoverageWarning:   {},
 }
 

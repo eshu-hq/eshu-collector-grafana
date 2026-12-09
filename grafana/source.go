@@ -40,9 +40,15 @@ func NewClaimedSource(config SourceConfig) (*ClaimedSource, error) {
 	if collectorID == "" {
 		return nil, fmt.Errorf("grafana collector instance ID is required")
 	}
+	now := config.Now
+	if now == nil {
+		now = time.Now
+	}
 	factory := config.ClientFactory
 	if factory == nil {
-		factory = defaultClientFactory
+		factory = func(target TargetConfig) (EvidenceClient, error) {
+			return defaultClientFactoryWithClock(target, now)
+		}
 	}
 	targets := make(map[string]targetRuntime, len(config.Targets))
 	for i, target := range config.Targets {
@@ -64,10 +70,6 @@ func NewClaimedSource(config SourceConfig) (*ClaimedSource, error) {
 	}
 	if len(targets) == 0 {
 		return nil, fmt.Errorf("at least one enabled grafana target is required")
-	}
-	now := config.Now
-	if now == nil {
-		now = time.Now
 	}
 	return &ClaimedSource{
 		collectorInstanceID: collectorID,
@@ -93,7 +95,7 @@ func (s *ClaimedSource) Collect(
 	// and must not fail here — otherwise no live claim could ever emit. A
 	// delivered-but-wrong grant still fails closed below.
 	if !g.IsZero() {
-		if err := grant.Check(g, time.Now()); err != nil {
+		if err := grant.Check(g, s.currentTime().UTC()); err != nil {
 			return collector.Result{}, err
 		}
 	}
@@ -123,7 +125,7 @@ func (s *ClaimedSource) Collect(
 		return collector.Result{}, transport.NewProviderFailure("grafana", transport.FailureRetryable, false, err)
 	}
 
-	startedAt := time.Now()
+	startedAt := s.currentTime()
 	result, err := target.client.CollectObservedMetadata(ctx, target.config)
 	if err != nil {
 		failure := classifiedProviderFailure(err)
@@ -135,7 +137,7 @@ func (s *ClaimedSource) Collect(
 
 	observedAt := result.ObservedAt.UTC()
 	if observedAt.IsZero() {
-		observedAt = s.now().UTC()
+		observedAt = s.currentTime().UTC()
 	}
 	facts, err := s.envelopes(claim, target.config, result, observedAt)
 	if err != nil {
@@ -189,10 +191,22 @@ func (s *ClaimedSource) result(
 	}
 }
 
+func (s *ClaimedSource) currentTime() time.Time {
+	if s != nil && s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
 func defaultClientFactory(target TargetConfig) (EvidenceClient, error) {
+	return defaultClientFactoryWithClock(target, nil)
+}
+
+func defaultClientFactoryWithClock(target TargetConfig, now func() time.Time) (EvidenceClient, error) {
 	return NewHTTPClient(HTTPClientConfig{
 		BaseURL: target.BaseURL,
 		Token:   target.Token,
+		Now:     now,
 	})
 }
 
@@ -233,6 +247,12 @@ func validateTarget(target TargetConfig) (TargetConfig, error) {
 	if target.ResourceLimit == 0 {
 		target.ResourceLimit = defaultResourceLimit
 	}
+	if target.MaxSearchPages < 0 || target.MaxSearchPages > maxAllowedSearchPages {
+		return TargetConfig{}, fmt.Errorf("max_search_pages must be between 0 and %d", maxAllowedSearchPages)
+	}
+	if target.DashboardConcurrency < 0 || target.DashboardConcurrency > maxDashboardConcurrency {
+		return TargetConfig{}, fmt.Errorf("dashboard_concurrency must be between 0 and %d", maxDashboardConcurrency)
+	}
 	return target, nil
 }
 
@@ -247,14 +267,16 @@ func (s *ClaimedSource) envelopes(
 		GenerationID:        claim.GenerationID,
 		CollectorInstanceID: s.collectorInstanceID,
 		ObservedAt:          observedAt,
-		SourceURI:           target.BaseURL,
+		SourceURI:           sanitizeURL(target.BaseURL),
 		SourceInstanceID:    target.InstanceID,
 	}
 	stats := result.Stats
 	stats.Resources = len(result.Resources)
 	stats.Rules = len(result.Rules)
+	stats.ContactPoints = len(result.ContactPoints)
+	stats.ActiveAlerts = len(result.ActiveAlerts)
 	stats.Warnings = len(result.Warnings)
-	envs := make([]collector.Fact, 0, 1+len(result.Resources)+len(result.Rules)+len(result.Warnings))
+	envs := make([]collector.Fact, 0, 1+len(result.Resources)+len(result.Rules)+len(result.ContactPoints)+len(result.ActiveAlerts)+len(result.Warnings))
 	source, err := NewSourceInstanceEnvelope(ctx, stats)
 	if err != nil {
 		return nil, err
@@ -269,6 +291,20 @@ func (s *ClaimedSource) envelopes(
 	}
 	for _, rule := range result.Rules {
 		env, err := NewObservedRuleEnvelope(ctx, rule)
+		if err != nil {
+			return nil, err
+		}
+		envs = append(envs, env)
+	}
+	for _, cp := range result.ContactPoints {
+		env, err := NewContactPointEnvelope(ctx, cp)
+		if err != nil {
+			return nil, err
+		}
+		envs = append(envs, env)
+	}
+	for _, alert := range result.ActiveAlerts {
+		env, err := NewActiveAlertEnvelope(ctx, alert)
 		if err != nil {
 			return nil, err
 		}

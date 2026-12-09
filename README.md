@@ -7,7 +7,7 @@ This repo is a Go library, plain and simple. It reads live Grafana metadata and 
 ```mermaid
 flowchart LR
     H["Eshu core host"] -->|"one claim"| L["This library"]
-    L -->|"three GET reads"| G["Grafana API"]
+    L -->|"eight GET reads"| G["Grafana API"]
     L -->|"one result with facts"| H
 ```
 
@@ -15,9 +15,9 @@ Same picture in words: the host gives this library a claim, the library asks Gra
 
 ## Should you reach for this?
 
-Reach for it if you're building or testing the Eshu host path that tracks live dashboards, folders, datasources, and alert rules. It answers questions like "what dashboards does that Grafana actually serve right now?"
+Reach for it if you're building or testing the Eshu host path that tracks live dashboards, folders, datasources, alert rules, contact points, and active alerts (six fact kinds, version `0.1.7`, read from eight read-only GET endpoints). It answers questions like "what dashboards, rules, routing policies, and alerts does that Grafana actually serve right now?"
 
-Skip it if you want a standalone exporter, a dashboard backup tool, or anything that writes to Grafana. The library can't run without a host and the image can't run without a claim on stdin; neither keeps a schedule. Both never write to Grafana, and both deliberately ignore dashboard JSON, datasource URLs, and credentials. Those never belong in a fact.
+Skip it if you want a standalone exporter, a dashboard backup tool, or anything that writes to Grafana. The library can't run without a host and the image can't run without a claim on stdin; neither keeps a schedule. Both never write to Grafana. Facts carry plaintext structural metadata (titles, names, folder references, tags, sanitized URLs, panel datasource/metric/query/label references, non-secret contact point routing metadata, and active alert metadata) alongside legacy SHA-256 fingerprints while strictly redacting credentials, secrets, webhook URLs, routing/integration keys, bearer tokens, passwords, auth headers, and private contact emails or phones. Those never belong in a fact. See [the facts reference](docs/reference/facts.md) for the exact endpoint and kind contract.
 
 One design point to carry with you: the host request carries no grant — host-side admission already allowed the claim — so collection proceeds and only a delivered-but-unusable grant ends the claim with zero facts. See `grant.example.json` for the grant shape `Check` enforces when one arrives.
 

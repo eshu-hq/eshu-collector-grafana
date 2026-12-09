@@ -60,7 +60,11 @@ func (h Handler) newClient(target grafana.TargetConfig) (grafana.EvidenceClient,
 	if h.NewClient != nil {
 		return h.NewClient(target)
 	}
-	return grafana.NewHTTPClient(grafana.HTTPClientConfig{BaseURL: target.BaseURL, Token: target.Token})
+	return grafana.NewHTTPClient(grafana.HTTPClientConfig{
+		BaseURL: target.BaseURL,
+		Token:   target.Token,
+		Now:     h.Now,
+	})
 }
 
 // Handle collects the Grafana target named by the claim and returns the SDK

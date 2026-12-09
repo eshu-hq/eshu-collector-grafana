@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/eshu-hq/eshu-sdk/collector/transport"
+	observabilityv1 "github.com/eshu-hq/eshu-sdk/factschema/observability/v1"
 )
 
 const (
@@ -54,6 +55,10 @@ const (
 	ResourceClassDatasource = "datasource"
 	// ResourceClassAlertRule marks a Grafana alert rule resource.
 	ResourceClassAlertRule = "alert_rule"
+	// ResourceClassContactPoint marks a Grafana notification contact point.
+	ResourceClassContactPoint = "contact_point"
+	// ResourceClassActiveAlert marks a live Grafana active alert.
+	ResourceClassActiveAlert = "active_alert"
 )
 
 const (
@@ -131,9 +136,22 @@ type Resource struct {
 	Title              string
 	Name               string
 	FolderUID          string
+	FolderTitle        string
 	DatasourceType     string
+	Access             string
+	IsDefault          *bool
 	URL                string
+	SanitizedURL       string
+	URLFingerprint     string
 	URLRedacted        bool
+	Tags               []string
+	DatasourceUIDs     []string
+	DatasourceNames    []string
+	DatasourceTypes    []string
+	PanelCount         *int
+	ReferencedMetrics  []string
+	ReferencedQueries  []string
+	ReferencedLabels   []observabilityv1.LabelValueSet
 	UpdatedAt          time.Time
 	ManuallyCreated    bool
 	DriftReason        string
@@ -148,9 +166,19 @@ type AlertRule struct {
 	Title                   string
 	RuleGroup               string
 	FolderUID               string
+	FolderTitle             string
 	DatasourceUID           string
+	DatasourceUIDs          []string
 	Condition               string
+	Expression              string
+	State                   string
 	Model                   map[string]any
+	Labels                  map[string]string
+	Annotations             map[string]string
+	ReferencedMetrics       []string
+	ReferencedLabels        []observabilityv1.LabelValueSet
+	SanitizedURL            string
+	ActiveAlertCount        *int
 	UpdatedAt               time.Time
 	For                     string
 	NoDataState             string
@@ -165,6 +193,39 @@ type AlertRule struct {
 	Outcome                 string
 }
 
+// ContactPoint is one bounded live Grafana notification contact point and its
+// associated routing policy matchers. Secret fields (webhook URLs, routing
+// keys, integration keys, tokens, passwords, private emails) are never stored.
+type ContactPoint struct {
+	UID                   string
+	Name                  string
+	IntegrationType       string
+	TargetIdentifier      string
+	RouteMatchers         map[string]string
+	Routes                []observabilityv1.NotificationRoute
+	IsDefault             *bool
+	DisableResolveMessage *bool
+	UpdatedAt             time.Time
+	Redacted              bool
+}
+
+// ActiveAlert is one bounded live Grafana firing, pending, or suppressed alert.
+type ActiveAlert struct {
+	UID                   string
+	Fingerprint           string
+	RuleUID               string
+	RuleName              string
+	GroupName             string
+	State                 string
+	Severity              string
+	Labels                map[string]string
+	Annotations           map[string]string
+	ActiveAt              time.Time
+	UpdatedAt             time.Time
+	SanitizedGeneratorURL string
+	Value                 string
+}
+
 // Warning is one bounded coverage or redaction warning.
 type Warning struct {
 	ResourceClass string
@@ -174,26 +235,30 @@ type Warning struct {
 
 // CollectionStats carries bounded counters for telemetry and tests.
 type CollectionStats struct {
-	PagesFetched int
-	Resources    int
-	Rules        int
-	Warnings     int
-	Redactions   int
-	RateLimits   int
-	Retries      int
-	Partial      bool
+	PagesFetched  int
+	Resources     int
+	Rules         int
+	ContactPoints int
+	ActiveAlerts  int
+	Warnings      int
+	Redactions    int
+	RateLimits    int
+	Retries       int
+	Partial       bool
 	// Truncated is true when any resource class hit its client-side
-	// resource_limit cap and dropped provider-returned records.
+	// resource_limit or search page cap and dropped provider-returned records.
 	Truncated bool
 }
 
 // CollectionResult is one bounded Grafana metadata snapshot.
 type CollectionResult struct {
-	Resources  []Resource
-	Rules      []AlertRule
-	Warnings   []Warning
-	ObservedAt time.Time
-	Stats      CollectionStats
+	Resources     []Resource
+	Rules         []AlertRule
+	ContactPoints []ContactPoint
+	ActiveAlerts  []ActiveAlert
+	Warnings      []Warning
+	ObservedAt    time.Time
+	Stats         CollectionStats
 }
 
 // EvidenceClient fetches bounded Grafana metadata for one target.
@@ -215,16 +280,18 @@ type SourceConfig struct {
 
 // TargetConfig describes one Grafana API target.
 type TargetConfig struct {
-	Provider         string
-	ScopeID          string
-	InstanceID       string
-	BaseURL          string
-	Token            string
-	ResourceLimit    int
-	StaleAfter       time.Duration
-	Enabled          bool
-	DeclaredUIDs     map[string]struct{}
-	ObservedOnlyHint bool
+	Provider             string
+	ScopeID              string
+	InstanceID           string
+	BaseURL              string
+	Token                string
+	ResourceLimit        int
+	MaxSearchPages       int
+	DashboardConcurrency int
+	StaleAfter           time.Duration
+	Enabled              bool
+	DeclaredUIDs         map[string]struct{}
+	ObservedOnlyHint     bool
 }
 
 // HTTPClientConfig configures the bounded Grafana REST client.
@@ -232,6 +299,7 @@ type HTTPClientConfig struct {
 	BaseURL string
 	Token   string
 	Client  HTTPDoer
+	Now     func() time.Time
 }
 
 // HTTPDoer is the subset of *http.Client used by HTTPClient.

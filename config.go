@@ -16,16 +16,18 @@ import (
 // activationTargetJSON is the operator shape for one Grafana target.
 // Secrets travel by env reference, never inline.
 type activationTargetJSON struct {
-	Provider         string   `json:"provider"`
-	ScopeID          string   `json:"scope_id"`
-	InstanceID       string   `json:"instance_id"`
-	BaseURL          string   `json:"base_url"`
-	TokenEnv         string   `json:"token_env"`
-	ResourceLimit    int      `json:"resource_limit"`
-	StaleAfter       string   `json:"stale_after"`
-	Enabled          *bool    `json:"enabled"`
-	DeclaredUIDs     []string `json:"declared_uids"`
-	ObservedOnlyHint bool     `json:"observed_only_hint"`
+	Provider             string   `json:"provider"`
+	ScopeID              string   `json:"scope_id"`
+	InstanceID           string   `json:"instance_id"`
+	BaseURL              string   `json:"base_url"`
+	TokenEnv             string   `json:"token_env"`
+	ResourceLimit        int      `json:"resource_limit"`
+	MaxSearchPages       int      `json:"max_search_pages"`
+	DashboardConcurrency int      `json:"dashboard_concurrency"`
+	StaleAfter           string   `json:"stale_after"`
+	Enabled              *bool    `json:"enabled"`
+	DeclaredUIDs         []string `json:"declared_uids"`
+	ObservedOnlyHint     bool     `json:"observed_only_hint"`
 }
 
 // Settings is the validated per-claim configuration.
@@ -114,16 +116,18 @@ func mapActivationTarget(item activationTargetJSON, getenv func(string) string) 
 		}
 	}
 	return grafana.TargetConfig{
-		Provider:         strings.TrimSpace(item.Provider),
-		ScopeID:          strings.TrimSpace(item.ScopeID),
-		InstanceID:       strings.TrimSpace(item.InstanceID),
-		BaseURL:          strings.TrimSpace(item.BaseURL),
-		Token:            getenv(strings.TrimSpace(item.TokenEnv)),
-		ResourceLimit:    item.ResourceLimit,
-		StaleAfter:       staleAfter,
-		Enabled:          enabled,
-		DeclaredUIDs:     declared,
-		ObservedOnlyHint: item.ObservedOnlyHint,
+		Provider:             strings.TrimSpace(item.Provider),
+		ScopeID:              strings.TrimSpace(item.ScopeID),
+		InstanceID:           strings.TrimSpace(item.InstanceID),
+		BaseURL:              strings.TrimSpace(item.BaseURL),
+		Token:                getenv(strings.TrimSpace(item.TokenEnv)),
+		ResourceLimit:        item.ResourceLimit,
+		MaxSearchPages:       item.MaxSearchPages,
+		DashboardConcurrency: item.DashboardConcurrency,
+		StaleAfter:           staleAfter,
+		Enabled:              enabled,
+		DeclaredUIDs:         declared,
+		ObservedOnlyHint:     item.ObservedOnlyHint,
 	}, nil
 }
 
