@@ -5,6 +5,7 @@ package grafana
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -239,5 +240,60 @@ func TestHTTPClientDashboardDetailsRespectsContextCancellation(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("CollectObservedMetadata(canceled) error = nil, want cancellation error")
+	}
+}
+
+func TestHTTPClientDashboardDetailsPreservesRootAuthErrorOverCancellation(t *testing.T) {
+	t.Parallel()
+
+	dash1Started := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/search":
+			writeJSON(t, w, []map[string]any{
+				{"id": 1, "uid": "dash-1", "type": "dash-db", "title": "Stalled Dashboard"},
+				{"id": 2, "uid": "dash-2", "type": "dash-db", "title": "Unauthorized Dashboard"},
+			})
+		case "/api/datasources":
+			writeJSON(t, w, []map[string]any{})
+		case "/api/dashboards/uid/dash-1":
+			close(dash1Started)
+			<-r.Context().Done()
+		case "/api/dashboards/uid/dash-2":
+			<-dash1Started
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		default:
+			t.Fatalf("unexpected request path %q", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	client, err := NewHTTPClient(HTTPClientConfig{
+		BaseURL: server.URL,
+		Token:   "grafana-token",
+		Client:  server.Client(),
+	})
+	if err != nil {
+		t.Fatalf("NewHTTPClient() error = %v", err)
+	}
+
+	_, err = client.CollectObservedMetadata(context.Background(), TargetConfig{
+		Provider:             ProviderGrafana,
+		ScopeID:              "grafana:prod",
+		InstanceID:           "grafana-prod",
+		BaseURL:              server.URL,
+		Token:                "grafana-token",
+		DashboardConcurrency: 2,
+	})
+	if err == nil {
+		t.Fatal("CollectObservedMetadata() error = nil, want 401 GrafanaError")
+	}
+	var gErr GrafanaError
+	if !errors.As(err, &gErr) || gErr.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("CollectObservedMetadata() error = %v (%T), want GrafanaError with StatusCode 401", err, err)
+	}
+	failure := classifiedProviderFailure(err)
+	if got := failure.FailureClass(); got != FailureAuthDenied {
+		t.Fatalf("classifiedProviderFailure().FailureClass() = %q, want %q", got, FailureAuthDenied)
 	}
 }

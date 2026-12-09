@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestRedactionCanaryZeroSecretLeakageAcrossAllFactKinds(t *testing.T) {
@@ -268,5 +269,24 @@ func TestRedactionCanaryZeroSecretLeakageAcrossAllFactKinds(t *testing.T) {
 		if strings.Contains(rendered, canary) {
 			t.Errorf("REDACTION BREACH: canary %q leaked into emitted wire JSON", canary)
 		}
+	}
+}
+
+func TestRedactionTruncationPreservesValidUTF8(t *testing.T) {
+	t.Parallel()
+
+	longQuery := strings.Repeat("a", maxQueryLength-1) + "😀"
+	if got := sanitizeQuery(longQuery); !utf8.ValidString(got) || len(got) > maxQueryLength {
+		t.Fatalf("sanitizeQuery() invalid UTF-8 or over limit: valid=%v len=%d", utf8.ValidString(got), len(got))
+	}
+
+	longAnnotation := strings.Repeat("b", maxAnnotationLength-1) + "é"
+	if got := sanitizeAnnotationText(longAnnotation, maxAnnotationLength); !utf8.ValidString(got) || len(got) > maxAnnotationLength {
+		t.Fatalf("sanitizeAnnotationText() invalid UTF-8 or over limit: valid=%v len=%d", utf8.ValidString(got), len(got))
+	}
+
+	longTarget := strings.Repeat("c", maxValueLength-1) + "🔥"
+	if got := sanitizeTargetIdentifier(longTarget); !utf8.ValidString(got) || len(got) > maxValueLength {
+		t.Fatalf("sanitizeTargetIdentifier() invalid UTF-8 or over limit: valid=%v len=%d", utf8.ValidString(got), len(got))
 	}
 }

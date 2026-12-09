@@ -216,7 +216,7 @@ func sanitizeQuery(raw string) string {
 		return ""
 	}
 	if len(cleaned) > maxQueryLength {
-		cleaned = strings.TrimSpace(cleaned[:maxQueryLength])
+		cleaned = strings.TrimSpace(truncateUTF8(cleaned, maxQueryLength))
 	}
 	return cleaned
 }
@@ -281,9 +281,25 @@ func sanitizeAnnotationText(raw string, maxLen int) string {
 		return ""
 	}
 	if maxLen > 0 && len(normalized) > maxLen {
-		normalized = strings.TrimSpace(normalized[:maxLen])
+		normalized = strings.TrimSpace(truncateUTF8(normalized, maxLen))
 	}
 	return normalized
+}
+
+// truncateUTF8 shortens s to at most maxBytes bytes without splitting a
+// multi-byte UTF-8 rune.
+func truncateUTF8(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	cut := 0
+	for i := range s {
+		if i > maxBytes {
+			break
+		}
+		cut = i
+	}
+	return s[:cut]
 }
 
 func filterAllowlistedLabels(labels map[string]string) map[string]string {

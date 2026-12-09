@@ -360,6 +360,8 @@ func TestHTTPClientEndpointErrorsAndValidationLimits(t *testing.T) {
 					})
 				case "/api/folders/f1":
 					writeJSON(t, w, map[string]any{"uid": "f1", "title": "F1", "updated": "2026-07-01T00:00:00Z"})
+				case "/api/v1/provisioning/contact-points":
+					writeJSON(t, w, []map[string]any{{"uid": "cp-1", "name": "cp-1", "type": "slack"}})
 				case "/api/v1/provisioning/policies":
 					writeJSON(t, w, map[string]any{})
 				default:

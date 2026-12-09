@@ -5,6 +5,7 @@ package grafana
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -80,6 +81,22 @@ func (c HTTPClient) enrichResourceDetails(ctx context.Context, target TargetConf
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	var (
+		errMu   sync.Mutex
+		rootErr error
+	)
+	recordErr := func(err error) {
+		if err == nil {
+			return
+		}
+		errMu.Lock()
+		if rootErr == nil || (ctx.Err() == nil && errors.Is(rootErr, context.Canceled) && !errors.Is(err, context.Canceled)) {
+			rootErr = err
+		}
+		errMu.Unlock()
+		cancel()
+	}
+
 	var wg sync.WaitGroup
 	wg.Add(concurrency)
 	for range concurrency {
@@ -101,7 +118,7 @@ func (c HTTPClient) enrichResourceDetails(ctx context.Context, target TargetConf
 					if err != nil {
 						slot.err = err
 						slots[slotIdx] = slot
-						cancel()
+						recordErr(err)
 						continue
 					}
 					if ok {
@@ -115,7 +132,7 @@ func (c HTTPClient) enrichResourceDetails(ctx context.Context, target TargetConf
 					if err != nil {
 						slot.err = err
 						slots[slotIdx] = slot
-						cancel()
+						recordErr(err)
 						continue
 					}
 					if ok {
@@ -128,6 +145,10 @@ func (c HTTPClient) enrichResourceDetails(ctx context.Context, target TargetConf
 		}()
 	}
 	wg.Wait()
+
+	if rootErr != nil {
+		return rootErr
+	}
 
 	catalog := newDatasourceCatalog(result.Resources)
 	for _, slot := range slots {
@@ -228,7 +249,7 @@ func extractRuleQuerySignals(queries []alertRuleQuery, ruleLabels map[string]str
 	primaryExpr := ""
 
 	for _, q := range queries {
-		if isIgnoredDatasourceRef(q.DatasourceUID) || len(q.Model) == 0 {
+		if len(q.Model) == 0 || isIgnoredRuleQuery(q) {
 			continue
 		}
 		for _, field := range []string{"expr", "query"} {
@@ -253,4 +274,17 @@ func extractRuleQuerySignals(queries []alertRuleQuery, ruleLabels map[string]str
 		}
 	}
 	return primaryExpr, sortedKeys(metrics, maxExtractedMetrics), buildLabelValueSets(labels)
+}
+
+func isIgnoredRuleQuery(q alertRuleQuery) bool {
+	if dsUID := strings.TrimSpace(q.DatasourceUID); dsUID != "" && isIgnoredDatasourceRef(dsUID) {
+		return true
+	}
+	if rawDS, ok := q.Model["datasource"]; ok && rawDS != nil {
+		refUID, dsType := parseDatasourceRef(rawDS)
+		if (refUID != "" && isIgnoredDatasourceRef(refUID)) || (dsType != "" && isIgnoredDatasourceType(dsType)) {
+			return true
+		}
+	}
+	return false
 }

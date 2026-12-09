@@ -27,7 +27,9 @@ Build the source once with `grafana.NewClaimedSource(grafana.SourceConfig{...})`
 
 Here's the part people trip over, so let's be direct. `TargetConfig.Token` holds the Grafana API token value itself, in Go, passed in by your host. This library defines no `*_env` setting and reads no environment variables for you. If you want the token to come from an env var, a file, or a vault, wire that in your host and pass the resolved string in. The default client factory forwards it into `NewHTTPClient`, which sends it as an `Authorization: Bearer` header.
 
-The defensive side is handled for you: the token never lands in a fact, a log line, or a status. Still, treat the struct as secret-bearing while it lives in memory, and don't print configs wholesale. Give the token only the read access the three GET endpoints need (`/api/search`, `/api/datasources`, `/api/v1/provisioning/alert-rules`). This repo doesn't name Grafana roles or token scopes, because the code doesn't define them.
+The defensive side is handled for you: the token never lands in a fact, a log line, or a status. Still, treat the struct as secret-bearing while it lives in memory, and don't print configs wholesale. Give the token only the read access the eight GET endpoints need (`/api/search`, `/api/datasources`, `/api/dashboards/uid/{uid}`, `/api/folders/{uid}`, `/api/v1/provisioning/alert-rules`, `/api/v1/provisioning/contact-points`, `/api/v1/provisioning/policies`, `/api/alertmanager/grafana/api/v2/alerts`). This repo doesn't name Grafana roles or token scopes, because the code doesn't define them.
+
+Facts emitted across the six kinds (collector version `0.1.7`) carry plaintext structural metadata alongside legacy SHA-256 fingerprints while strictly redacting credentials (`basicAuthPassword`, `secureJsonData`), webhook secrets, `routing_key`, `integration_key`, bearer tokens, passwords, auth headers, and private contact emails or phones. See [Facts](../reference/facts.md) for the full kind-to-endpoint mapping.
 
 
 ## Checks before you ship a change here

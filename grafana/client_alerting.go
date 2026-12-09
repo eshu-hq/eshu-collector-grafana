@@ -73,9 +73,12 @@ func (c HTTPClient) collectContactPointsAndPolicies(ctx context.Context, target 
 			result.ContactPoints = append(result.ContactPoints, cp)
 		}
 	}
+	if len(result.ContactPoints) == 0 {
+		return nil
+	}
 
 	var policy notificationPolicyNode
-	policyOK, err := c.doJSON(ctx, http.MethodGet, policiesEndpoint, nil, nil, &policy, result, ResourceClassContactPoint, "")
+	policyOK, err := c.doJSON(ctx, http.MethodGet, policiesEndpoint, nil, nil, &policy, result, ResourceClassContactPoint, "notification_policies")
 	if err != nil {
 		return err
 	}
@@ -272,13 +275,23 @@ func (c HTTPClient) collectActiveAlerts(ctx context.Context, target TargetConfig
 	}
 
 	activeCounts := map[string]int{}
+	ruleStates := map[string]string{}
 	for _, raw := range rawAlerts {
 		alert := normalizeActiveAlert(raw, ruleByUID, c.baseURL)
 		if alert.UID == "" {
 			continue
 		}
-		if alert.RuleUID != "" && (alert.State == "firing" || alert.State == "alerting" || alert.State == "pending") {
-			activeCounts[alert.RuleUID]++
+		if alert.RuleUID != "" {
+			switch alert.State {
+			case "firing", "alerting":
+				activeCounts[alert.RuleUID]++
+				ruleStates[alert.RuleUID] = "firing"
+			case "pending":
+				activeCounts[alert.RuleUID]++
+				if ruleStates[alert.RuleUID] == "" {
+					ruleStates[alert.RuleUID] = "pending"
+				}
+			}
 		}
 		result.ActiveAlerts = append(result.ActiveAlerts, alert)
 	}
@@ -288,7 +301,7 @@ func (c HTTPClient) collectActiveAlerts(ctx context.Context, target TargetConfig
 			cVal := count
 			result.Rules[i].ActiveAlertCount = &cVal
 			if count > 0 && result.Rules[i].State == "" {
-				result.Rules[i].State = "firing"
+				result.Rules[i].State = ruleStates[result.Rules[i].UID]
 			}
 		}
 	}

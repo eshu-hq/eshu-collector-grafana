@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eshu-hq/eshu-sdk/collector"
 	"github.com/eshu-hq/eshu-sdk/factschema"
 )
 
@@ -170,6 +171,9 @@ func TestHTTPClientCollectsContactPointsPoliciesAlertsAndExpandedRules(t *testin
 	res, err := source.Collect(context.Background(), testClaim(), g)
 	if err != nil {
 		t.Fatalf("Collect() error = %v", err)
+	}
+	if _, err := collector.NewValidator(grantContract()).ValidateResult(res); err != nil {
+		t.Fatalf("ValidateResult() error = %v, want validator-clean output", err)
 	}
 
 	var (

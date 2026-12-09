@@ -96,7 +96,7 @@ func stubSnapshot() CollectionResult {
 	}
 }
 
-// grantContract mirrors the grant draft: the four observed kinds at schema
+// grantContract mirrors the grant draft: the six emitted kinds at schema
 // 1.0.0 with reported confidence. The validator self-check below proves the
 // producer's output satisfies the published SDK's own admission rules.
 func grantContract() collector.Contract {

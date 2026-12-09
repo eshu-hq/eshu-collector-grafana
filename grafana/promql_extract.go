@@ -136,7 +136,11 @@ func extractMetricsFromQuery(expr string, out map[string]struct{}) {
 			ident := expr[start:i]
 			lower := strings.ToLower(ident)
 			if _, isMod := promqlLabelListModifiers[lower]; isMod {
-				skipNextParenGroup = true
+				j := i
+				for j < n && (expr[j] == ' ' || expr[j] == '\t' || expr[j] == '\n' || expr[j] == '\r') {
+					j++
+				}
+				skipNextParenGroup = j < n && expr[j] == '('
 				continue
 			}
 			if _, isKW := promqlKeywords[lower]; isKW {

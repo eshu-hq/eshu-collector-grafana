@@ -110,7 +110,11 @@ func TestHTTPClientCollectObservedMetadataUsesBoundedGrafanaEndpoints(t *testing
 				"notification":  "https://hooks.example.internal/secret",
 				"datasourceUid": "prometheus-prod",
 			}})
-		case "/api/v1/provisioning/contact-points", "/api/alertmanager/grafana/api/v2/alerts":
+		case "/api/v1/provisioning/contact-points":
+			writeJSON(t, w, []map[string]any{
+				{"uid": "cp-sre", "name": "sre-slack", "type": "slack", "settings": map[string]any{"recipient": "#sre-alerts"}},
+			})
+		case "/api/alertmanager/grafana/api/v2/alerts":
 			writeJSON(t, w, []map[string]any{})
 		case "/api/v1/provisioning/policies":
 			writeJSON(t, w, map[string]any{})

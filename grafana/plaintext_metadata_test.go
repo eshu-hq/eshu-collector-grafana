@@ -276,3 +276,66 @@ func TestEnvelopeSanitizesSourceRefURI(t *testing.T) {
 		t.Fatalf("payload sanitized_url = %v, want %q", got, wantURI)
 	}
 }
+
+func TestExtractRuleQuerySignalsHandlesEmptyQueryDatasourceUIDAndModelDatasource(t *testing.T) {
+	t.Parallel()
+
+	queries := []alertRuleQuery{
+		{
+			RefID:         "E",
+			DatasourceUID: "",
+			Model: map[string]any{
+				"datasource": map[string]any{"uid": "__expr__", "type": "__expr__"},
+				"expr":       "ignored_math_metric > 1",
+			},
+		},
+		{
+			RefID:         "E2",
+			DatasourceUID: "",
+			Model: map[string]any{
+				"datasource": "-100",
+				"expr":       "ignored_legacy_expr_metric > 1",
+			},
+		},
+		{
+			RefID:         "A",
+			DatasourceUID: "",
+			Model: map[string]any{
+				"expr": `rate(checkout_orders_total{service="checkout",namespace="prod"}[5m])`,
+			},
+		},
+		{
+			RefID:         "B",
+			DatasourceUID: "",
+			Model: map[string]any{
+				"datasource": map[string]any{"uid": "prom-main", "type": "prometheus"},
+				"expr":       `sum(payment_errors_total{service="payments"})`,
+			},
+		},
+	}
+
+	expr, metrics, _ := extractRuleQuerySignals(queries, nil)
+	wantExpr := `rate(checkout_orders_total{service="checkout",namespace="prod"}[5m])`
+	if expr != wantExpr {
+		t.Fatalf("primary expression = %q, want %q", expr, wantExpr)
+	}
+	wantMetrics := []string{"checkout_orders_total", "payment_errors_total"}
+	if !reflect.DeepEqual(metrics, wantMetrics) {
+		t.Fatalf("ReferencedMetrics = %v, want %v", metrics, wantMetrics)
+	}
+}
+
+func TestExtractMetricsFromQueryResetsSkipNextParenGroupWhenNotFollowedByParen(t *testing.T) {
+	t.Parallel()
+
+	out := map[string]struct{}{}
+	extractMetricsFromQuery(
+		`http_requests_total / on(job) group_left sum(kube_pod_info{namespace="prod"}) + on(instance) group_right rate(node_cpu_seconds_total[5m])`,
+		out,
+	)
+	got := sortedKeys(out, 0)
+	want := []string{"http_requests_total", "kube_pod_info", "node_cpu_seconds_total"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("extracted metrics = %v, want %v", got, want)
+	}
+}

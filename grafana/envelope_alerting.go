@@ -45,7 +45,7 @@ func NewContactPointEnvelope(ctx EnvelopeContext, cp ContactPoint) (collector.Fa
 	}
 	addEnvelopeContextPayload(payload, ctx)
 	if cp.Redacted {
-		payload["contact_secrets_redacted"] = true
+		payload["contact_settings_redacted"] = true
 	}
 	setRedactionState(payload)
 	stableKey := stableFactKey(KindContactPoint, ctx.GenerationID, map[string]any{
@@ -110,7 +110,7 @@ func sanitizeTargetIdentifier(raw string) string {
 		return ""
 	}
 	if len(trimmed) > maxValueLength {
-		return strings.TrimSpace(trimmed[:maxValueLength])
+		return strings.TrimSpace(truncateUTF8(trimmed, maxValueLength))
 	}
 	return trimmed
 }

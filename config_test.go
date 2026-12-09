@@ -198,3 +198,31 @@ func TestParseSettingsMissingTokenEnvFailsAtSource(t *testing.T) {
 		t.Fatalf("NewClaimedSource(empty token) = %v, want the token-required failure", err)
 	}
 }
+
+// TestParseSettingsResolvesBoundedTuningOptions proves high-cardinality tuning
+// options (resource_limit, max_search_pages, dashboard_concurrency) parse cleanly
+// onto TargetConfig.
+func TestParseSettingsResolvesBoundedTuningOptions(t *testing.T) {
+	t.Parallel()
+
+	config := testConfig()
+	targetCfg := config["targets"].([]any)[0].(map[string]any)
+	targetCfg["resource_limit"] = 1200
+	targetCfg["max_search_pages"] = 25
+	targetCfg["dashboard_concurrency"] = 8
+
+	settings, err := ParseSettings(config, "grafana:prod", testEnv)
+	if err != nil {
+		t.Fatalf("ParseSettings() error = %v, want nil", err)
+	}
+	target := settings.Targets[0]
+	if target.ResourceLimit != 1200 {
+		t.Fatalf("ResourceLimit = %d, want 1200", target.ResourceLimit)
+	}
+	if target.MaxSearchPages != 25 {
+		t.Fatalf("MaxSearchPages = %d, want 25", target.MaxSearchPages)
+	}
+	if target.DashboardConcurrency != 8 {
+		t.Fatalf("DashboardConcurrency = %d, want 8", target.DashboardConcurrency)
+	}
+}
