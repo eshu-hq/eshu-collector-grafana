@@ -18,6 +18,8 @@ func validTestGrant() Grant {
 			{Kind: "observability.source_instance", SchemaVersions: []string{"1.0.0"}},
 			{Kind: "observability.observed_dashboard", SchemaVersions: []string{"1.0.0"}},
 			{Kind: "observability.observed_rule", SchemaVersions: []string{"1.0.0"}},
+			{Kind: "observability.contact_point", SchemaVersions: []string{"1.0.0"}},
+			{Kind: "observability.active_alert", SchemaVersions: []string{"1.0.0"}},
 			{Kind: "observability.coverage_warning", SchemaVersions: []string{"1.0.0"}},
 		},
 		IssuedAt:  now,
@@ -68,7 +70,7 @@ func TestCheckFailsClosed(t *testing.T) {
 		{"wrong producer denies", func(g *Grant) { g.ProducerID = "dev.eshu.collector.other" }},
 		{"wrong version denies", func(g *Grant) { g.Version = "9.9.9" }},
 		{"wrong scope denies", func(g *Grant) { g.Scope = "prometheus" }},
-		{"missing kind denies", func(g *Grant) { g.Kinds = g.Kinds[:3] }},
+		{"missing kind denies", func(g *Grant) { g.Kinds = g.Kinds[:len(g.Kinds)-1] }},
 		{"extra kind denies", func(g *Grant) {
 			g.Kinds = append(g.Kinds, KindGrant{Kind: "observability.declared_dashboard", SchemaVersions: []string{"1.0.0"}})
 		}},
@@ -108,7 +110,21 @@ func TestCoveredKindsCopyCannotWeakenCheck(t *testing.T) {
 	if err := Check(validTestGrant(), now); err != nil {
 		t.Fatalf("Check(valid) after mutating the CoveredKinds() copy = %v, want nil (copy must not affect enforcement)", err)
 	}
-	if got := CoveredKinds(); got[0] != "observability.source_instance" || len(got) != 4 {
-		t.Fatalf("CoveredKinds() = %q, want the intact 4-kind set", got)
+	if got := CoveredKinds(); got[0] != "observability.source_instance" || len(got) != 6 {
+		t.Fatalf("CoveredKinds() = %q, want the intact 6-kind set", got)
+	}
+}
+
+func TestGrantIsZero(t *testing.T) {
+	t.Parallel()
+
+	if !(Grant{}).IsZero() {
+		t.Fatal("zero Grant.IsZero() = false, want true")
+	}
+	if (Grant{ProducerID: "dev.eshu.collector.grafana"}).IsZero() {
+		t.Fatal("partially populated Grant.IsZero() = true, want false")
+	}
+	if validTestGrant().IsZero() {
+		t.Fatal("validTestGrant().IsZero() = true, want false")
 	}
 }

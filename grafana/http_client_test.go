@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -17,12 +18,17 @@ import (
 func TestHTTPClientCollectObservedMetadataUsesBoundedGrafanaEndpoints(t *testing.T) {
 	t.Parallel()
 
-	var requested []string
+	var (
+		reqMu     sync.Mutex
+		requested []string
+	)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Authorization"); got != "Bearer grafana-token" {
 			t.Fatalf("Authorization = %q, want bearer token", got)
 		}
+		reqMu.Lock()
 		requested = append(requested, r.URL.String())
+		reqMu.Unlock()
 		switch r.URL.Path {
 		case "/api/search":
 			if got := r.URL.Query().Get("limit"); got != "2" {
@@ -56,14 +62,38 @@ func TestHTTPClientCollectObservedMetadataUsesBoundedGrafanaEndpoints(t *testing
 			})
 		case "/api/datasources":
 			writeJSON(t, w, []map[string]any{{
-				"uid":              "prometheus-prod",
-				"name":             "prod-prometheus",
-				"type":             "prometheus",
-				"url":              "https://prometheus.example.internal",
-				"basicAuth":        true,
-				"secureJsonFields": map[string]any{"password": true},
-				"jsonData":         map[string]any{"httpHeaderName1": "X-Scope-OrgID"},
+				"uid":               "prometheus-prod",
+				"name":              "prod-prometheus",
+				"type":              "prometheus",
+				"url":               "https://user:secret@prometheus.example.internal/api?token=leak",
+				"access":            "proxy",
+				"isDefault":         true,
+				"basicAuth":         true,
+				"basicAuthPassword": "ds-secret-password",
+				"secureJsonFields":  map[string]any{"password": true},
+				"jsonData":          map[string]any{"httpHeaderName1": "X-Scope-OrgID"},
 			}})
+		case "/api/folders/folder-prod":
+			writeJSON(t, w, map[string]any{
+				"uid":     "folder-prod",
+				"title":   "Production",
+				"updated": "2026-06-01T11:00:00Z",
+			})
+		case "/api/dashboards/uid/dash-checkout":
+			writeJSON(t, w, map[string]any{
+				"meta": map[string]any{
+					"updated":     "2026-06-01T11:30:00Z",
+					"folderUid":   "folder-prod",
+					"folderTitle": "Production",
+				},
+				"dashboard": map[string]any{
+					"uid":   "dash-checkout",
+					"title": "Checkout Latency",
+					"panels": []map[string]any{
+						{"id": 1, "type": "timeseries", "datasource": map[string]any{"uid": "prometheus-prod", "type": "prometheus"}},
+					},
+				},
+			})
 		case "/api/v1/provisioning/alert-rules":
 			writeJSON(t, w, []map[string]any{{
 				"uid":           "rule-checkout-latency",
@@ -80,6 +110,10 @@ func TestHTTPClientCollectObservedMetadataUsesBoundedGrafanaEndpoints(t *testing
 				"notification":  "https://hooks.example.internal/secret",
 				"datasourceUid": "prometheus-prod",
 			}})
+		case "/api/v1/provisioning/contact-points", "/api/alertmanager/grafana/api/v2/alerts":
+			writeJSON(t, w, []map[string]any{})
+		case "/api/v1/provisioning/policies":
+			writeJSON(t, w, map[string]any{})
 		default:
 			t.Fatalf("unexpected request path %q", r.URL.Path)
 		}
@@ -115,14 +149,17 @@ func TestHTTPClientCollectObservedMetadataUsesBoundedGrafanaEndpoints(t *testing
 	if got, want := len(result.Rules), 1; got != want {
 		t.Fatalf("len(Rules) = %d, want %d", got, want)
 	}
-	if got, want := result.Stats.PagesFetched, 4; got != want {
+	if got, want := result.Stats.PagesFetched, 9; got != want {
 		t.Fatalf("PagesFetched = %d, want %d", got, want)
 	}
 	if got := result.Resources[1].DeclaredMatchState; got != MatchStateMatchedDeclared {
 		t.Fatalf("dashboard DeclaredMatchState = %q, want %q", got, MatchStateMatchedDeclared)
 	}
 	if got := result.Resources[2].URL; got != "" {
-		t.Fatalf("datasource URL = %q, want omitted", got)
+		t.Fatalf("datasource raw URL = %q, want omitted", got)
+	}
+	if got := result.Resources[2].SanitizedURL; got != "https://prometheus.example.internal/api" {
+		t.Fatalf("datasource SanitizedURL = %q, want https://prometheus.example.internal/api", got)
 	}
 	if !result.Resources[2].URLRedacted {
 		t.Fatal("datasource URLRedacted = false, want true")
@@ -134,20 +171,28 @@ func TestHTTPClientCollectObservedMetadataUsesBoundedGrafanaEndpoints(t *testing
 		t.Fatal("rule contact/notification redaction flags = false, want true")
 	}
 	rendered := strings.ToLower(anyJSON(t, result))
-	for _, forbidden := range []string{"prometheus.example.internal", "oncall@example.com", "hooks.example.internal", "\"expr\":\"up\"", "secret=hidden"} {
+	for _, forbidden := range []string{"ds-secret-password", "token=leak", "user:secret", "oncall@example.com", "hooks.example.internal", "secret=hidden"} {
 		if strings.Contains(rendered, strings.ToLower(forbidden)) {
 			t.Fatalf("result leaked forbidden value %q: %s", forbidden, rendered)
 		}
 	}
-	wantPaths := []string{
+	seenPaths := map[string]bool{}
+	for _, p := range requested {
+		seenPaths[p] = true
+	}
+	for _, want := range []string{
 		"/api/search?limit=2&page=1",
 		"/api/search?limit=2&page=2",
 		"/api/datasources",
+		"/api/folders/folder-prod",
+		"/api/dashboards/uid/dash-checkout",
 		"/api/v1/provisioning/alert-rules",
-	}
-	for i, want := range wantPaths {
-		if requested[i] != want {
-			t.Fatalf("requested[%d] = %q, want %q; all=%v", i, requested[i], want, requested)
+		"/api/v1/provisioning/contact-points",
+		"/api/v1/provisioning/policies",
+		"/api/alertmanager/grafana/api/v2/alerts",
+	} {
+		if !seenPaths[want] {
+			t.Fatalf("missing expected request path %q in %v", want, requested)
 		}
 	}
 }
@@ -164,6 +209,10 @@ func TestHTTPClientConvertsPermissionAndRateLimitToWarnings(t *testing.T) {
 			_, _ = w.Write([]byte(`{"message":"rate limited"}`))
 		case "/api/v1/provisioning/alert-rules":
 			http.Error(w, "unsupported", http.StatusNotFound)
+		case "/api/v1/provisioning/contact-points", "/api/alertmanager/grafana/api/v2/alerts":
+			writeJSON(t, w, []map[string]any{})
+		case "/api/v1/provisioning/policies":
+			writeJSON(t, w, map[string]any{})
 		default:
 			t.Fatalf("unexpected request path %q", r.URL.Path)
 		}
@@ -213,8 +262,10 @@ func TestHTTPClientRetriesRateLimitedSearchBeforeWarning(t *testing.T) {
 				return
 			}
 			writeJSON(t, w, []map[string]any{})
-		case "/api/datasources", "/api/v1/provisioning/alert-rules":
+		case "/api/datasources", "/api/v1/provisioning/alert-rules", "/api/v1/provisioning/contact-points", "/api/alertmanager/grafana/api/v2/alerts":
 			writeJSON(t, w, []map[string]any{})
+		case "/api/v1/provisioning/policies":
+			writeJSON(t, w, map[string]any{})
 		default:
 			t.Fatalf("unexpected request path %q", r.URL.Path)
 		}
@@ -256,8 +307,10 @@ func TestHTTPClientMarksStaleAlertRules(t *testing.T) {
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/search", "/api/datasources":
+		case "/api/search", "/api/datasources", "/api/v1/provisioning/contact-points", "/api/alertmanager/grafana/api/v2/alerts":
 			writeJSON(t, w, []map[string]any{})
+		case "/api/v1/provisioning/policies":
+			writeJSON(t, w, map[string]any{})
 		case "/api/v1/provisioning/alert-rules":
 			writeJSON(t, w, []map[string]any{{
 				"uid":       "rule-stale",

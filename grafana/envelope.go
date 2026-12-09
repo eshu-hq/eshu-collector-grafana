@@ -6,11 +6,9 @@ package grafana
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/eshu-hq/eshu-sdk/collector"
 	"github.com/eshu-hq/eshu-sdk/factschema"
-	"github.com/eshu-hq/eshu-sdk/factschema/identity"
 	observabilityv1 "github.com/eshu-hq/eshu-sdk/factschema/observability/v1"
 )
 
@@ -32,6 +30,8 @@ func NewSourceInstanceEnvelope(ctx EnvelopeContext, stats CollectionStats) (coll
 	payload := basePayload(ctx, OutcomeObserved, FreshnessCurrent)
 	payload["resource_count"] = stats.Resources
 	payload["rule_count"] = stats.Rules
+	payload["contact_point_count"] = stats.ContactPoints
+	payload["active_alert_count"] = stats.ActiveAlerts
 	payload["warning_count"] = stats.Warnings
 	payload["pages_fetched"] = stats.PagesFetched
 	payload["partial"] = stats.Partial
@@ -40,6 +40,8 @@ func NewSourceInstanceEnvelope(ctx EnvelopeContext, stats CollectionStats) (coll
 	if err := mergeContractPayload(payload, func() (map[string]any, error) {
 		return factschema.EncodeObservabilitySourceInstance(observabilityv1.SourceInstance{
 			SourceInstanceID: ctx.SourceInstanceID,
+			Name:             optionalStringPtr(ctx.SourceInstanceID),
+			SanitizedURL:     optionalStringPtr(sanitizeURL(ctx.SourceURI)),
 			Provider:         stringPtr(ProviderGrafana),
 			SourceKind:       stringPtr(SourceKindGrafana),
 			SourceClass:      stringPtr(SourceClassObserved),
@@ -57,7 +59,8 @@ func NewSourceInstanceEnvelope(ctx EnvelopeContext, stats CollectionStats) (coll
 }
 
 // NewObservedResourceEnvelope converts one bounded live Grafana resource into
-// an observed-dashboard fact.
+// an observed-dashboard fact carrying plaintext structural metadata alongside
+// legacy fingerprint fields.
 func NewObservedResourceEnvelope(ctx EnvelopeContext, resource Resource) (collector.Fact, error) {
 	if err := validateEnvelopeContext(ctx); err != nil {
 		return collector.Fact{}, err
@@ -86,7 +89,7 @@ func NewObservedResourceEnvelope(ctx EnvelopeContext, resource Resource) (collec
 	}
 	setFingerprint(payload, "title", resource.Title)
 	setFingerprint(payload, "name", resource.Name)
-	setURLRedaction(payload, resource.URL, resource.URLRedacted)
+	setURLRedaction(payload, firstNonBlank(resource.URL, resource.SanitizedURL), resource.URLFingerprint, resource.URLRedacted)
 	setTimePayload(payload, "updated_at", resource.UpdatedAt)
 	if resource.ManuallyCreated {
 		payload["manually_created"] = true
@@ -95,11 +98,15 @@ func NewObservedResourceEnvelope(ctx EnvelopeContext, resource Resource) (collec
 		payload["drift_candidate_reason"] = value
 	}
 	setRedactionState(payload)
+
+	sanitizedURL := firstNonBlank(sanitizeURL(resource.SanitizedURL), sanitizeURL(resource.URL))
+	sanitizedQueries := sanitizeQuerySlice(resource.ReferencedQueries)
 	if err := mergeContractPayload(payload, func() (map[string]any, error) {
 		return factschema.EncodeObservabilityObservedDashboard(observabilityv1.ObservedDashboard{
 			SourceInstanceID:     ctx.SourceInstanceID,
 			ProviderObjectUID:    uid,
 			FolderUID:            optionalStringPtr(resource.FolderUID),
+			ResourceName:         optionalStringPtr(resource.Name),
 			Provider:             stringPtr(ProviderGrafana),
 			SourceKind:           stringPtr(SourceKindGrafana),
 			SourceClass:          stringPtr(SourceClassObserved),
@@ -108,6 +115,21 @@ func NewObservedResourceEnvelope(ctx EnvelopeContext, resource Resource) (collec
 			FreshnessState:       stringPtr(normalizedFreshness(resource.FreshnessState)),
 			DriftCandidateReason: optionalStringPtr(resource.DriftReason),
 			DeclaredMatchState:   stringPtr(firstNonBlank(resource.DeclaredMatchState, MatchStateNotCompared)),
+			Title:                optionalStringPtr(firstNonBlank(resource.Title, resource.Name)),
+			FolderTitle:          optionalStringPtr(resource.FolderTitle),
+			SanitizedURL:         optionalStringPtr(sanitizedURL),
+			Tags:                 normalizedStringSlice(resource.Tags),
+			DatasourceUIDs:       normalizedStringSlice(resource.DatasourceUIDs),
+			DatasourceNames:      normalizedStringSlice(resource.DatasourceNames),
+			DatasourceTypes:      normalizedStringSlice(resource.DatasourceTypes),
+			PanelCount:           resource.PanelCount,
+			ReferencedMetrics:    normalizedStringSlice(resource.ReferencedMetrics),
+			ReferencedQueries:    sanitizedQueries,
+			ReferencedLabels:     resource.ReferencedLabels,
+			UpdatedAt:            optionalTimePtr(resource.UpdatedAt),
+			DatasourceType:       optionalStringPtr(resource.DatasourceType),
+			IsDefault:            resource.IsDefault,
+			Access:               optionalStringPtr(resource.Access),
 		})
 	}); err != nil {
 		return collector.Fact{}, err
@@ -122,7 +144,8 @@ func NewObservedResourceEnvelope(ctx EnvelopeContext, resource Resource) (collec
 }
 
 // NewObservedRuleEnvelope converts one bounded live Grafana alert rule into an
-// observed-rule fact.
+// observed-rule fact carrying plaintext structural metadata alongside legacy
+// redaction flags.
 func NewObservedRuleEnvelope(ctx EnvelopeContext, rule AlertRule) (collector.Fact, error) {
 	if err := validateEnvelopeContext(ctx); err != nil {
 		return collector.Fact{}, err
@@ -144,6 +167,23 @@ func NewObservedRuleEnvelope(ctx EnvelopeContext, rule AlertRule) (collector.Fac
 		Outcome:            stringPtr(normalizedOutcome(rule.Outcome)),
 		FreshnessState:     stringPtr(normalizedFreshness(rule.FreshnessState)),
 		DeclaredMatchState: stringPtr(firstNonBlank(rule.DeclaredMatchState, MatchStateNotCompared)),
+		Title:              optionalStringPtr(rule.Title),
+		GroupName:          optionalStringPtr(rule.RuleGroup),
+		FolderTitle:        optionalStringPtr(rule.FolderTitle),
+		Expression:         optionalStringPtr(sanitizeQuery(rule.Expression)),
+		State:              optionalStringPtr(rule.State),
+		For:                optionalStringPtr(rule.For),
+		Condition:          optionalStringPtr(rule.Condition),
+		NoDataState:        optionalStringPtr(rule.NoDataState),
+		ExecErrState:       optionalStringPtr(rule.ExecErrState),
+		DatasourceUIDs:     normalizedStringSlice(rule.DatasourceUIDs),
+		Labels:             filterAllowlistedLabels(rule.Labels),
+		Annotations:        filterAllowlistedAnnotations(rule.Annotations),
+		ReferencedMetrics:  normalizedStringSlice(rule.ReferencedMetrics),
+		ReferencedLabels:   rule.ReferencedLabels,
+		SanitizedURL:       optionalStringPtr(sanitizeURL(rule.SanitizedURL)),
+		ActiveAlertCount:   rule.ActiveAlertCount,
+		UpdatedAt:          optionalTimePtr(rule.UpdatedAt),
 	})
 	if err != nil {
 		return collector.Fact{}, err
@@ -220,178 +260,4 @@ func NewCoverageWarningEnvelope(ctx EnvelopeContext, warning Warning) (collector
 		payload,
 		firstNonBlank(resourceID, reason),
 	), nil
-}
-
-func basePayload(ctx EnvelopeContext, outcome string, freshness string) map[string]any {
-	payload := map[string]any{
-		"collector_instance_id": ctx.CollectorInstanceID,
-		"provider":              ProviderGrafana,
-		"source_class":          SourceClassObserved,
-		"source_kind":           SourceKindGrafana,
-		"source_instance_id":    ctx.SourceInstanceID,
-		"scope_id":              ctx.ScopeID,
-		"generation_id":         ctx.GenerationID,
-		"observed_at":           normalizedObservedAt(ctx.ObservedAt).Format(time.RFC3339Nano),
-		"freshness_state":       freshness,
-		"redaction_version":     RedactionVersion,
-		"outcome":               outcome,
-	}
-	payload["provenance"] = map[string]any{
-		"provider":           ProviderGrafana,
-		"source_instance_id": ctx.SourceInstanceID,
-		"scope_id":           ctx.ScopeID,
-	}
-	return payload
-}
-
-func addEnvelopeContextPayload(payload map[string]any, ctx EnvelopeContext) {
-	payload["collector_instance_id"] = ctx.CollectorInstanceID
-	payload["scope_id"] = ctx.ScopeID
-	payload["generation_id"] = ctx.GenerationID
-	payload["observed_at"] = normalizedObservedAt(ctx.ObservedAt).Format(time.RFC3339Nano)
-	payload["redaction_version"] = RedactionVersion
-	payload["provenance"] = map[string]any{
-		"provider":           ProviderGrafana,
-		"source_instance_id": ctx.SourceInstanceID,
-		"scope_id":           ctx.ScopeID,
-	}
-}
-
-func mergeContractPayload(payload map[string]any, encode func() (map[string]any, error)) error {
-	encoded, err := encode()
-	if err != nil {
-		return err
-	}
-	for key, value := range encoded {
-		payload[key] = value
-	}
-	return nil
-}
-
-func stringPtr(value string) *string {
-	return &value
-}
-
-func optionalStringPtr(value string) *string {
-	trimmed := strings.TrimSpace(value)
-	if trimmed == "" {
-		return nil
-	}
-	return &trimmed
-}
-
-func observabilityFact(
-	ctx EnvelopeContext,
-	kind string,
-	stableKey string,
-	payload map[string]any,
-	recordID string,
-) collector.Fact {
-	return collector.Fact{
-		Kind:             kind,
-		SchemaVersion:    SchemaVersionV1,
-		StableKey:        stableKey,
-		SourceConfidence: reportedConfidence,
-		ObservedAt:       normalizedObservedAt(ctx.ObservedAt),
-		Payload:          payload,
-		SourceRef: collector.SourceRef{
-			SourceSystem: CollectorKind,
-			ScopeID:      ctx.ScopeID,
-			GenerationID: ctx.GenerationID,
-			FactKey:      stableKey,
-			URI:          strings.TrimSpace(ctx.SourceURI),
-			RecordID:     strings.TrimSpace(recordID),
-		},
-	}
-}
-
-func validateEnvelopeContext(ctx EnvelopeContext) error {
-	if strings.TrimSpace(ctx.ScopeID) == "" {
-		return fmt.Errorf("grafana envelope scope_id must not be blank")
-	}
-	if strings.TrimSpace(ctx.GenerationID) == "" {
-		return fmt.Errorf("grafana envelope generation_id must not be blank")
-	}
-	if strings.TrimSpace(ctx.CollectorInstanceID) == "" {
-		return fmt.Errorf("grafana envelope collector_instance_id must not be blank")
-	}
-	if strings.TrimSpace(ctx.SourceInstanceID) == "" {
-		return fmt.Errorf("grafana envelope source_instance_id must not be blank")
-	}
-	return nil
-}
-
-func stableFactKey(kind string, generationID string, identityMap map[string]any) string {
-	return strings.Join([]string{kind, generationID, identity.StableID(kind, identityMap)}, ":")
-}
-
-func normalizedObservedAt(value time.Time) time.Time {
-	if value.IsZero() {
-		return time.Now().UTC()
-	}
-	return value.UTC()
-}
-
-func setTimePayload(payload map[string]any, key string, value time.Time) {
-	if !value.IsZero() {
-		payload[key] = value.UTC().Format(time.RFC3339Nano)
-	}
-}
-
-func warningOutcome(reason string) string {
-	switch reason {
-	case WarningPermissionHidden:
-		return OutcomePermissionHidden
-	case WarningUnsupported:
-		return OutcomeUnsupported
-	case WarningManualProviderResource:
-		return OutcomeObserved
-	case WarningStale:
-		return OutcomeStale
-	default:
-		// WarningTruncated and unrecognized reasons both map to a
-		// generic partial-read outcome.
-		return OutcomePartial
-	}
-}
-
-func warningFreshness(reason string) string {
-	switch reason {
-	case WarningPermissionHidden:
-		return FreshnessPermissionHidden
-	case WarningStale:
-		return FreshnessStale
-	default:
-		return FreshnessUnknown
-	}
-}
-
-func normalizedOutcome(value string) string {
-	switch strings.TrimSpace(value) {
-	case OutcomePartial:
-		return OutcomePartial
-	case OutcomePermissionHidden:
-		return OutcomePermissionHidden
-	case OutcomeUnsupported:
-		return OutcomeUnsupported
-	case OutcomeRejected:
-		return OutcomeRejected
-	case OutcomeStale:
-		return OutcomeStale
-	default:
-		return OutcomeObserved
-	}
-}
-
-func normalizedFreshness(value string) string {
-	switch strings.TrimSpace(value) {
-	case FreshnessUnknown:
-		return FreshnessUnknown
-	case FreshnessStale:
-		return FreshnessStale
-	case FreshnessPermissionHidden:
-		return FreshnessPermissionHidden
-	default:
-		return FreshnessCurrent
-	}
 }

@@ -92,6 +92,8 @@ func TestExtractionPrepAllKindsAdmitAtV1(t *testing.T) {
 		KindSourceInstance,
 		KindObservedDashboard,
 		KindObservedRule,
+		KindContactPoint,
+		KindActiveAlert,
 		KindCoverageWarning,
 	}
 	for _, kind := range kinds {
@@ -240,6 +242,12 @@ func TestExtractionPrepHostileInputsFailClosed(t *testing.T) {
 			if _, err := NewCoverageWarningEnvelope(ctx, Warning{Reason: WarningPartial}); err == nil {
 				t.Errorf("NewCoverageWarningEnvelope() = nil, want fail-closed error for %s", tt.name)
 			}
+			if _, err := NewContactPointEnvelope(ctx, ContactPoint{UID: "cp-1", Name: "cp"}); err == nil {
+				t.Errorf("NewContactPointEnvelope() = nil, want fail-closed error for %s", tt.name)
+			}
+			if _, err := NewActiveAlertEnvelope(ctx, ActiveAlert{UID: "alert-1"}); err == nil {
+				t.Errorf("NewActiveAlertEnvelope() = nil, want fail-closed error for %s", tt.name)
+			}
 		})
 	}
 	// Blank resource identity fails closed; blank warning reason degrades
@@ -261,6 +269,12 @@ func TestExtractionPrepHostileInputsFailClosed(t *testing.T) {
 	badRule.UID = ""
 	if _, err := NewObservedRuleEnvelope(ctx, badRule); err == nil {
 		t.Error("NewObservedRuleEnvelope(blank uid) = nil, want error")
+	}
+	if _, err := NewContactPointEnvelope(ctx, ContactPoint{}); err == nil {
+		t.Error("NewContactPointEnvelope(blank uid) = nil, want error")
+	}
+	if _, err := NewActiveAlertEnvelope(ctx, ActiveAlert{}); err == nil {
+		t.Error("NewActiveAlertEnvelope(blank uid) = nil, want error")
 	}
 	warning, err := NewCoverageWarningEnvelope(ctx, Warning{})
 	if err != nil {

@@ -34,7 +34,7 @@ const (
 	ProducerID = "dev.eshu.collector.grafana"
 	// Version is the draft producer version. It must match
 	// metadata.version at admission.
-	Version = "0.1.6"
+	Version = "0.1.7"
 	// Scope must match the manifest-declared collector kind at admission.
 	Scope = "grafana"
 	// SchemaVersionV1 is the schema version every covered kind carries.
@@ -52,6 +52,8 @@ var coveredKinds = []string{
 	"observability.source_instance",
 	"observability.observed_dashboard",
 	"observability.observed_rule",
+	"observability.contact_point",
+	"observability.active_alert",
 	"observability.coverage_warning",
 }
 

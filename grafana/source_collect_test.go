@@ -34,6 +34,8 @@ func testGrant() grant.Grant {
 			{Kind: KindSourceInstance, SchemaVersions: []string{SchemaVersionV1}},
 			{Kind: KindObservedDashboard, SchemaVersions: []string{SchemaVersionV1}},
 			{Kind: KindObservedRule, SchemaVersions: []string{SchemaVersionV1}},
+			{Kind: KindContactPoint, SchemaVersions: []string{SchemaVersionV1}},
+			{Kind: KindActiveAlert, SchemaVersions: []string{SchemaVersionV1}},
 			{Kind: KindCoverageWarning, SchemaVersions: []string{SchemaVersionV1}},
 		},
 		IssuedAt:  now,
@@ -111,6 +113,8 @@ func grantContract() collector.Contract {
 			declare(KindSourceInstance),
 			declare(KindObservedDashboard),
 			declare(KindObservedRule),
+			declare(KindContactPoint),
+			declare(KindActiveAlert),
 			declare(KindCoverageWarning),
 		},
 	}

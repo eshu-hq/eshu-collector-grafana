@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,14 +18,24 @@ import (
 )
 
 const (
-	defaultHTTPTimeout    = 30 * time.Second
-	defaultResourceLimit  = 100
-	maxResourceLimit      = 500
-	maxSearchPages        = 10
-	maxHTTPRetries        = 2
+	defaultHTTPTimeout          = 30 * time.Second
+	defaultResourceLimit        = 100
+	maxSearchPageSize           = 500
+	maxResourceLimit            = 10000
+	defaultMaxSearchPages       = 10
+	maxAllowedSearchPages       = 100
+	defaultDashboardConcurrency = 5
+	maxDashboardConcurrency     = 16
+	maxHTTPRetries              = 2
+
 	searchEndpoint        = "/api/search"
 	datasourcesEndpoint   = "/api/datasources"
 	alertRulesEndpoint    = "/api/v1/provisioning/alert-rules"
+	contactPointsEndpoint = "/api/v1/provisioning/contact-points"
+	policiesEndpoint      = "/api/v1/provisioning/policies"
+	activeAlertsEndpoint  = "/api/alertmanager/grafana/api/v2/alerts"
+	dashboardDetailPrefix = "/api/dashboards/uid/"
+	folderDetailPrefix    = "/api/folders/"
 	grafanaTimeLayoutNano = time.RFC3339Nano
 )
 
@@ -33,45 +44,32 @@ type HTTPClient struct {
 	baseURL    *url.URL
 	token      string
 	httpClient HTTPDoer
+	now        func() time.Time
 }
 
 type searchResource struct {
+	ID          int64    `json:"id"`
+	UID         string   `json:"uid"`
+	Type        string   `json:"type"`
+	Title       string   `json:"title"`
+	FolderUID   string   `json:"folderUid"`
+	FolderTitle string   `json:"folderTitle"`
+	Tags        []string `json:"tags"`
+	URL         string   `json:"url"`
+	Updated     string   `json:"updated"`
+}
+
+// datasourceResource decodes only non-secret structural datasource fields;
+// basicAuthPassword, password, secureJsonData, and auth headers are excluded
+// by construction.
+type datasourceResource struct {
 	ID        int64  `json:"id"`
 	UID       string `json:"uid"`
+	Name      string `json:"name"`
 	Type      string `json:"type"`
-	Title     string `json:"title"`
-	FolderUID string `json:"folderUid"`
 	URL       string `json:"url"`
-}
-
-type datasourceResource struct {
-	ID   int64  `json:"id"`
-	UID  string `json:"uid"`
-	Name string `json:"name"`
-	Type string `json:"type"`
-	URL  string `json:"url"`
-}
-
-type alertRuleResource struct {
-	UID                     string           `json:"uid"`
-	Title                   string           `json:"title"`
-	RuleGroup               string           `json:"ruleGroup"`
-	FolderUID               string           `json:"folderUID"`
-	Condition               string           `json:"condition"`
-	Data                    []alertRuleQuery `json:"data"`
-	Updated                 string           `json:"updated"`
-	For                     string           `json:"for"`
-	NoDataState             string           `json:"noDataState"`
-	ExecErrState            string           `json:"execErrState"`
-	ContactPoint            string           `json:"contactPoint"`
-	NotificationURL         string           `json:"notification"`
-	DatasourceUID           string           `json:"datasourceUid"`
-	NotificationSettingsURL string           `json:"notificationUrl"`
-}
-
-type alertRuleQuery struct {
-	DatasourceUID string         `json:"datasourceUid"`
-	Model         map[string]any `json:"model"`
+	Access    string `json:"access"`
+	IsDefault bool   `json:"isDefault"`
 }
 
 // NewHTTPClient builds a bounded Grafana REST client. Credentials are checked
@@ -88,51 +86,76 @@ func NewHTTPClient(config HTTPClientConfig) (HTTPClient, error) {
 	if client == nil {
 		client = transport.DefaultHTTPClient(defaultHTTPTimeout)
 	}
+	now := config.Now
+	if now == nil {
+		now = time.Now
+	}
 	return HTTPClient{
 		baseURL:    base,
 		token:      strings.TrimSpace(config.Token),
 		httpClient: client,
+		now:        now,
 	}, nil
 }
 
-// CollectObservedMetadata fetches folders, dashboards, datasources, and
-// alert-rule metadata without retaining dashboard JSON, queries, URLs, or
-// contact destinations.
+func (c HTTPClient) nowTime() time.Time {
+	if c.now != nil {
+		return c.now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+// CollectObservedMetadata fetches folders, dashboards (including bounded
+// detail inspection), datasources, alert rules, contact points, notification
+// policies, and firing alerts while strictly redacting credentials and
+// notification secrets.
 func (c HTTPClient) CollectObservedMetadata(ctx context.Context, target TargetConfig) (CollectionResult, error) {
-	result := CollectionResult{ObservedAt: time.Now().UTC()}
+	result := CollectionResult{ObservedAt: c.nowTime()}
 	if err := c.collectSearchResources(ctx, target, &result); err != nil {
 		return CollectionResult{}, err
 	}
 	if err := c.collectDatasources(ctx, target, &result); err != nil {
 		return CollectionResult{}, err
 	}
+	if err := c.enrichResourceDetails(ctx, target, &result); err != nil {
+		return CollectionResult{}, err
+	}
 	if err := c.collectAlertRules(ctx, target, &result); err != nil {
+		return CollectionResult{}, err
+	}
+	if err := c.collectContactPointsAndPolicies(ctx, target, &result); err != nil {
+		return CollectionResult{}, err
+	}
+	if err := c.collectActiveAlerts(ctx, target, &result); err != nil {
 		return CollectionResult{}, err
 	}
 	result.Stats.Resources = len(result.Resources)
 	result.Stats.Rules = len(result.Rules)
+	result.Stats.ContactPoints = len(result.ContactPoints)
+	result.Stats.ActiveAlerts = len(result.ActiveAlerts)
 	result.Stats.Warnings = len(result.Warnings)
 	return result, nil
 }
 
 func (c HTTPClient) collectSearchResources(ctx context.Context, target TargetConfig, result *CollectionResult) error {
 	limit := normalizedResourceLimit(target.ResourceLimit)
-	perPage := min(limit, maxResourceLimit)
+	perPage := min(limit, maxSearchPageSize)
+	maxPages := normalizedMaxSearchPages(target.MaxSearchPages)
 	seen := map[string]struct{}{}
 	truncated := false
-	page := 1
-	for page <= maxSearchPages {
+	for page := 1; page <= maxPages; page++ {
 		query := url.Values{}
 		query.Set("limit", strconv.Itoa(perPage))
 		query.Set("page", strconv.Itoa(page))
 		var response []searchResource
-		ok, err := c.doJSON(ctx, http.MethodGet, searchEndpoint, query, nil, &response, result, ResourceClassDashboard)
+		ok, err := c.doJSON(ctx, http.MethodGet, searchEndpoint, query, nil, &response, result, ResourceClassDashboard, "")
 		if err != nil || !ok {
 			return err
 		}
 		result.Stats.PagesFetched++
+		newDistinct := 0
 		for _, raw := range response {
-			resource, ok := normalizeSearchResource(raw, target)
+			resource, ok := normalizeSearchResource(raw, target, c.baseURL)
 			if !ok {
 				continue
 			}
@@ -141,18 +164,28 @@ func (c HTTPClient) collectSearchResources(ctx context.Context, target TargetCon
 				continue
 			}
 			seen[key] = struct{}{}
+			newDistinct++
 			if len(result.Resources) >= limit {
-				// A distinct search resource exists past the client-side cap;
-				// it is dropped, so the read is bounded, not complete.
 				truncated = true
-				continue
+				break
 			}
 			result.Resources = append(result.Resources, resource)
+			if resource.URLRedacted {
+				result.Stats.Redactions++
+			}
+		}
+		if truncated {
+			break
 		}
 		if len(response) < perPage {
 			break
 		}
-		page++
+		if newDistinct == 0 && len(result.Resources) >= limit {
+			break
+		}
+		if page == maxPages {
+			truncated = true
+		}
 	}
 	if truncated {
 		result.Stats.Truncated = true
@@ -166,7 +199,7 @@ func (c HTTPClient) collectSearchResources(ctx context.Context, target TargetCon
 
 func (c HTTPClient) collectDatasources(ctx context.Context, target TargetConfig, result *CollectionResult) error {
 	var response []datasourceResource
-	ok, err := c.doJSON(ctx, http.MethodGet, datasourcesEndpoint, nil, nil, &response, result, ResourceClassDatasource)
+	ok, err := c.doJSON(ctx, http.MethodGet, datasourcesEndpoint, nil, nil, &response, result, ResourceClassDatasource, "")
 	if err != nil || !ok {
 		return err
 	}
@@ -181,13 +214,19 @@ func (c HTTPClient) collectDatasources(ctx context.Context, target TargetConfig,
 		response = response[:limit]
 	}
 	for _, raw := range response {
+		isDefault := raw.IsDefault
+		rawURL := strings.TrimSpace(raw.URL)
 		resource := Resource{
 			Class:              ResourceClassDatasource,
 			ID:                 raw.ID,
 			UID:                strings.TrimSpace(raw.UID),
 			Name:               strings.TrimSpace(raw.Name),
 			DatasourceType:     strings.TrimSpace(raw.Type),
-			URLRedacted:        strings.TrimSpace(raw.URL) != "",
+			Access:             strings.TrimSpace(raw.Access),
+			IsDefault:          &isDefault,
+			SanitizedURL:       sanitizeURL(rawURL),
+			URLFingerprint:     fingerprint(rawURL),
+			URLRedacted:        rawURL != "",
 			DeclaredMatchState: declaredMatchState(target, firstNonBlank(raw.UID, raw.Name)),
 		}
 		if resource.UID == "" {
@@ -195,62 +234,6 @@ func (c HTTPClient) collectDatasources(ctx context.Context, target TargetConfig,
 		}
 		result.Resources = append(result.Resources, resource)
 		if resource.URLRedacted {
-			result.Stats.Redactions++
-		}
-	}
-	return nil
-}
-
-func (c HTTPClient) collectAlertRules(ctx context.Context, target TargetConfig, result *CollectionResult) error {
-	var response []alertRuleResource
-	ok, err := c.doJSON(ctx, http.MethodGet, alertRulesEndpoint, nil, nil, &response, result, ResourceClassAlertRule)
-	if err != nil || !ok {
-		return err
-	}
-	result.Stats.PagesFetched++
-	limit := normalizedResourceLimit(target.ResourceLimit)
-	if len(response) > limit {
-		result.Stats.Truncated = true
-		result.Warnings = append(result.Warnings, Warning{
-			ResourceClass: ResourceClassAlertRule,
-			Reason:        WarningTruncated,
-		})
-		response = response[:limit]
-	}
-	for _, raw := range response {
-		rule := AlertRule{
-			UID:                     strings.TrimSpace(raw.UID),
-			Title:                   strings.TrimSpace(raw.Title),
-			RuleGroup:               strings.TrimSpace(raw.RuleGroup),
-			FolderUID:               strings.TrimSpace(raw.FolderUID),
-			Condition:               strings.TrimSpace(raw.Condition),
-			UpdatedAt:               parseGrafanaTime(raw.Updated),
-			For:                     strings.TrimSpace(raw.For),
-			NoDataState:             strings.TrimSpace(raw.NoDataState),
-			ExecErrState:            strings.TrimSpace(raw.ExecErrState),
-			DatasourceUID:           firstNonBlank(raw.DatasourceUID, datasourceUID(raw.Data)),
-			QueryModelRedacted:      queryModelPresent(raw.Data),
-			ContactPointRedacted:    strings.TrimSpace(raw.ContactPoint) != "",
-			NotificationURLRedacted: strings.TrimSpace(firstNonBlank(raw.NotificationURL, raw.NotificationSettingsURL)) != "",
-			DeclaredMatchState:      declaredMatchState(target, raw.UID),
-		}
-		if isStale(rule.UpdatedAt, result.ObservedAt, target.StaleAfter) {
-			rule.FreshnessState = FreshnessStale
-			rule.Outcome = OutcomeStale
-			result.Warnings = append(result.Warnings, Warning{
-				ResourceClass: ResourceClassAlertRule,
-				ResourceID:    rule.UID,
-				Reason:        WarningStale,
-			})
-		}
-		result.Rules = append(result.Rules, rule)
-		if rule.QueryModelRedacted {
-			result.Stats.Redactions++
-		}
-		if rule.ContactPointRedacted {
-			result.Stats.Redactions++
-		}
-		if rule.NotificationURLRedacted {
 			result.Stats.Redactions++
 		}
 	}
@@ -266,6 +249,7 @@ func (c HTTPClient) doJSON(
 	out any,
 	result *CollectionResult,
 	resourceClass string,
+	resourceID string,
 ) (bool, error) {
 	if body != nil {
 		return false, fmt.Errorf("grafana request body is not supported")
@@ -290,7 +274,7 @@ func (c HTTPClient) doJSON(
 			}
 		},
 		StatusError: func(resp *http.Response) error {
-			ok, err := c.handleStatus(resp, result, resourceClass)
+			ok, err := c.handleStatus(resp, result, resourceClass, resourceID)
 			if err != nil {
 				return err
 			}
@@ -313,20 +297,34 @@ func (c HTTPClient) doJSON(
 // failure operation token (#8258). An unknown endpoint keeps a blank token
 // and claim handling falls back to its stage operation.
 func grafanaOperationForEndpoint(endpoint string) string {
-	switch endpoint {
-	case searchEndpoint:
+	switch {
+	case endpoint == searchEndpoint:
 		return "search_resources"
-	case datasourcesEndpoint:
+	case endpoint == datasourcesEndpoint:
 		return "list_datasources"
-	case alertRulesEndpoint:
+	case endpoint == alertRulesEndpoint:
 		return "list_alert_rules"
+	case endpoint == contactPointsEndpoint:
+		return "list_contact_points"
+	case endpoint == policiesEndpoint:
+		return "get_notification_policies"
+	case endpoint == activeAlertsEndpoint:
+		return "list_active_alerts"
+	case strings.HasPrefix(endpoint, dashboardDetailPrefix):
+		return "get_dashboard"
+	case strings.HasPrefix(endpoint, folderDetailPrefix):
+		return "get_folder"
 	default:
 		return ""
 	}
 }
 
-func (c HTTPClient) handleStatus(resp *http.Response, result *CollectionResult, resourceClass string) (bool, error) {
-	warning := Warning{ResourceClass: resourceClass, Reason: WarningPartial}
+func (c HTTPClient) handleStatus(resp *http.Response, result *CollectionResult, resourceClass string, resourceID string) (bool, error) {
+	warning := Warning{
+		ResourceClass: resourceClass,
+		ResourceID:    strings.TrimSpace(resourceID),
+		Reason:        WarningPartial,
+	}
 	switch resp.StatusCode {
 	case http.StatusForbidden:
 		warning.Reason = WarningPermissionHidden
@@ -336,9 +334,6 @@ func (c HTTPClient) handleStatus(resp *http.Response, result *CollectionResult, 
 		warning.Reason = WarningRateLimited
 		result.Stats.RateLimits++
 	default:
-		if resp.StatusCode >= 500 {
-			return false, GrafanaError{Provider: "grafana", StatusCode: resp.StatusCode, Message: http.StatusText(resp.StatusCode)}
-		}
 		return false, GrafanaError{Provider: "grafana", StatusCode: resp.StatusCode, Message: http.StatusText(resp.StatusCode)}
 	}
 	result.Warnings = append(result.Warnings, warning)
@@ -346,7 +341,7 @@ func (c HTTPClient) handleStatus(resp *http.Response, result *CollectionResult, 
 	return false, nil
 }
 
-func normalizeSearchResource(raw searchResource, target TargetConfig) (Resource, bool) {
+func normalizeSearchResource(raw searchResource, target TargetConfig, baseURL *url.URL) (Resource, bool) {
 	resourceClass := ""
 	switch strings.TrimSpace(raw.Type) {
 	case "dash-folder":
@@ -360,13 +355,19 @@ func normalizeSearchResource(raw searchResource, target TargetConfig) (Resource,
 	if uid == "" {
 		return Resource{}, false
 	}
+	rawURL := strings.TrimSpace(raw.URL)
 	resource := Resource{
 		Class:              resourceClass,
 		ID:                 raw.ID,
 		UID:                uid,
 		Title:              strings.TrimSpace(raw.Title),
 		FolderUID:          strings.TrimSpace(raw.FolderUID),
-		URLRedacted:        strings.TrimSpace(raw.URL) != "",
+		FolderTitle:        strings.TrimSpace(raw.FolderTitle),
+		Tags:               normalizedStringSlice(raw.Tags),
+		SanitizedURL:       sanitizeURLWithBase(rawURL, baseURL),
+		URLFingerprint:     fingerprint(rawURL),
+		URLRedacted:        rawURL != "",
+		UpdatedAt:          parseGrafanaTime(raw.Updated),
 		DeclaredMatchState: declaredMatchState(target, uid),
 	}
 	if target.ObservedOnlyHint && resource.DeclaredMatchState != MatchStateMatchedDeclared {
@@ -394,33 +395,60 @@ func normalizedResourceLimit(value int) int {
 	}
 }
 
+func normalizedMaxSearchPages(value int) int {
+	switch {
+	case value <= 0:
+		return defaultMaxSearchPages
+	case value > maxAllowedSearchPages:
+		return maxAllowedSearchPages
+	default:
+		return value
+	}
+}
+
+func normalizedDashboardConcurrency(value int) int {
+	switch {
+	case value <= 0:
+		return defaultDashboardConcurrency
+	case value > maxDashboardConcurrency:
+		return maxDashboardConcurrency
+	default:
+		return value
+	}
+}
+
 func parseGrafanaTime(value string) time.Time {
-	if strings.TrimSpace(value) == "" {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
 		return time.Time{}
 	}
-	parsed, err := time.Parse(grafanaTimeLayoutNano, strings.TrimSpace(value))
+	parsed, err := time.Parse(grafanaTimeLayoutNano, trimmed)
 	if err != nil {
 		return time.Time{}
 	}
 	return parsed.UTC()
 }
 
-func queryModelPresent(values []alertRuleQuery) bool {
-	for _, value := range values {
-		if len(value.Model) > 0 {
-			return true
+func folderTitleIndex(resources []Resource) map[string]string {
+	titles := make(map[string]string)
+	for _, r := range resources {
+		if r.Class == ResourceClassFolder && r.UID != "" && r.Title != "" {
+			titles[r.UID] = r.Title
 		}
 	}
-	return false
+	return titles
 }
 
-func datasourceUID(values []alertRuleQuery) string {
-	for _, value := range values {
-		if trimmed := strings.TrimSpace(value.DatasourceUID); trimmed != "" {
-			return trimmed
-		}
+func mergeTags(a, b []string) []string {
+	if len(a) == 0 && len(b) == 0 {
+		return nil
 	}
-	return ""
+	combined := make([]string, 0, len(a)+len(b))
+	combined = append(combined, a...)
+	combined = append(combined, b...)
+	out := normalizedStringSlice(combined)
+	slices.Sort(out)
+	return out
 }
 
 func isStale(updatedAt time.Time, observedAt time.Time, staleAfter time.Duration) bool {

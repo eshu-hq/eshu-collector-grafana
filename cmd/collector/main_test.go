@@ -30,10 +30,18 @@ func stubGrafana(t *testing.T) *httptest.Server {
 		switch r.URL.Path {
 		case "/api/search":
 			_, _ = w.Write([]byte(`[{"id":1,"uid":"dash-1","title":"Smoke","type":"dash-db","url":"/d/dash-1"}]`))
+		case "/api/dashboards/uid/dash-1":
+			_, _ = w.Write([]byte(`{"meta":{"updated":"2026-05-16T11:00:00Z"},"dashboard":{"uid":"dash-1","title":"Smoke","panels":[]}}`))
 		case "/api/datasources":
 			_, _ = w.Write([]byte(`[{"id":1,"uid":"ds-1","name":"Prom","type":"prometheus","url":"http://prom:9090"}]`))
 		case "/api/v1/provisioning/alert-rules":
 			_, _ = w.Write([]byte(`[{"uid":"rule-1","title":"High errors","ruleGroup":"smoke","folderUID":"general","condition":"A","updated":"2026-05-16T11:00:00Z"}]`))
+		case "/api/v1/provisioning/contact-points":
+			_, _ = w.Write([]byte(`[{"uid":"cp-1","name":"default-slack","type":"slack","settings":{"recipient":"#ops"}}]`))
+		case "/api/v1/provisioning/policies":
+			_, _ = w.Write([]byte(`{"receiver":"default-slack"}`))
+		case "/api/alertmanager/grafana/api/v2/alerts":
+			_, _ = w.Write([]byte(`[{"fingerprint":"fp-1","status":{"state":"active"},"labels":{"alertname":"High errors","__alert_rule_uid__":"rule-1"}}]`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -71,7 +79,7 @@ func smokeConfig() map[string]any {
 }
 
 func smokeGrant() grant.Grant {
-	now := time.Now().UTC()
+	now := fixedNow()
 	return grant.Grant{
 		ProducerID: grant.ProducerID,
 		Version:    grant.Version,
@@ -80,6 +88,8 @@ func smokeGrant() grant.Grant {
 			{Kind: "observability.source_instance", SchemaVersions: []string{"1.0.0"}},
 			{Kind: "observability.observed_dashboard", SchemaVersions: []string{"1.0.0"}},
 			{Kind: "observability.observed_rule", SchemaVersions: []string{"1.0.0"}},
+			{Kind: "observability.contact_point", SchemaVersions: []string{"1.0.0"}},
+			{Kind: "observability.active_alert", SchemaVersions: []string{"1.0.0"}},
 			{Kind: "observability.coverage_warning", SchemaVersions: []string{"1.0.0"}},
 		},
 		IssuedAt:  now,
@@ -160,6 +170,8 @@ func TestRunClaimServesOneRequestAsOneResult(t *testing.T) {
 			"observability.source_instance",
 			"observability.observed_dashboard",
 			"observability.observed_rule",
+			"observability.contact_point",
+			"observability.active_alert",
 		} {
 			if byKind[kind] == 0 {
 				t.Fatalf("result facts = %v, want a %s fact", result.Facts, kind)

@@ -47,7 +47,7 @@ func (s *ClaimedSource) metrics() MetricsRecorder {
 }
 
 func (s *ClaimedSource) recordFetch(target TargetConfig, statusClass string, startedAt time.Time) {
-	s.metrics().RecordFetch(target.Provider, statusClass, time.Since(startedAt))
+	s.metrics().RecordFetch(target.Provider, statusClass, s.currentTime().Sub(startedAt))
 }
 
 func (s *ClaimedSource) recordRateLimit(target TargetConfig, failure ProviderFailure) {

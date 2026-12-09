@@ -51,10 +51,12 @@ func TestObservedResourceEnvelopeRedactsSensitiveGrafanaFields(t *testing.T) {
 	assertPayload(t, env, "manually_created", true)
 	assertPayload(t, env, "drift_candidate_reason", DriftReasonManualProviderResource)
 	assertPayload(t, env, "redaction_state", "applied")
+	assertPayload(t, env, "title", "Checkout Latency")
+	assertPayload(t, env, "sanitized_url", "https://grafana.example.internal/d/dash-checkout")
 	assertPayload(t, env, "freshness_state", FreshnessCurrent)
 	assertPayload(t, env, "outcome", OutcomeObserved)
 	assertPayloadKeysAbsent(t, env, "url")
-	assertPayloadForbidden(t, env, "Checkout Latency", "grafana.example.internal", "token=secret")
+	assertPayloadForbidden(t, env, "token=secret")
 	if got := fmt.Sprint(env.Payload["title_fingerprint"]); !strings.HasPrefix(got, "sha256:") {
 		t.Fatalf("title_fingerprint = %q, want sha256 fingerprint", got)
 	}
@@ -92,11 +94,13 @@ func TestObservedRuleEnvelopeDropsQueryModelAndContactFields(t *testing.T) {
 	assertPayload(t, env, "rule_group", "checkout.rules")
 	assertPayload(t, env, "folder_uid", "folder-prod")
 	assertPayload(t, env, "datasource_uid", "prometheus-prod")
+	assertPayload(t, env, "title", "Checkout Latency")
+	assertPayload(t, env, "condition", "B")
 	assertPayload(t, env, "query_model_redacted", true)
 	assertPayload(t, env, "contact_point_redacted", true)
 	assertPayload(t, env, "notification_url_redacted", true)
 	assertPayloadKeysAbsent(t, env, "model", "contact_point", "notification_url")
-	assertPayloadForbidden(t, env, "Checkout Latency", "histogram_quantile", "secret_bucket", "oncall@example.com", "hooks.example.internal")
+	assertPayloadForbidden(t, env, "histogram_quantile", "secret_bucket", "oncall@example.com", "hooks.example.internal")
 }
 
 func TestObservedRuleEnvelopePreservesStaleState(t *testing.T) {
