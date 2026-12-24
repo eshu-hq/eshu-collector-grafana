@@ -1,27 +1,22 @@
 # eshu-collector-grafana documentation
 
-Everything about the Grafana collector library: wiring it into a host, the facts it returns, and the boundaries it keeps.
+Documentation for running `eshu-collector-grafana` as a stdin/stdout collector or wiring it into a Go host, configuring Grafana authentication, and understanding the emitted facts.
 
-New here? Start with [Getting started](getting-started/README.md), then come back for the details.
+New here? Start with the [quickstart in the root README](../README.md#quickstart).
 
-## Start here
+## Overview
 
-- [Getting started](getting-started/README.md) — the shortest path to a first result.
-- [Concepts](concepts/README.md) — what this is, why it exists, and the lines it will not cross.
-- [Architecture](architecture/README.md) — how one unit of work flows through, and who owns what.
+- [Architecture](architecture/README.md) — how one claim flows through `cmd/collector`, `grafana`, and `grant`, plus key concepts and boundaries.
 
 ## Guides
 
-- [Using the library from your host](guides/usage.md) — build a source, handle the token, fake the client in tests
-- [All guides](guides/README.md)
+- [Usage guide](guides/usage.md) — Grafana Service Account authentication, running `cmd/collector`, Go library wiring, and local verification.
 
 ## Reference
 
-- [Configuration](reference/configuration.md) — every setting, field by field.
-- [Facts](reference/facts.md) — the fact kinds emitted, the reads behind them, and version pins.
+- [Configuration](reference/configuration.md) — activation config fields, environment variables, authentication behavior, and Go API tables.
+- [Facts](reference/facts.md) — the six emitted fact kinds, the eight read-only Grafana endpoints, and SDK module pins.
 
-## Pictures, decisions, and joining in
+## Contributing
 
-- [Diagrams](diagrams/README.md) — every diagram in one place, each with a caption and a text version.
-- [Decisions](decisions/README.md) — architecture decision records (ADRs) and how to add one.
-- [Contributing](contributing/README.md) — local checks and the rules of the road.
+- [Contributing](../CONTRIBUTING.md) — local `make ci` checks, coverage floor, lint rules, and CI lane selection.

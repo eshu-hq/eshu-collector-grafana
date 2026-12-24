@@ -1,29 +1,49 @@
 # eshu-collector-grafana
 
-Status: pre-release library plus a satellite image. It's not the live Grafana producer for Eshu yet.
-
-This repo is a Go library, plain and simple. It reads live Grafana metadata and hands Eshu small checked records (we call them facts) that Eshu can store as evidence. A host inside Eshu core imports the packages, passes in one bounded work request (a claim), and gets one result back. The same wiring also ships as a runnable image: `cmd/collector` reads one claim from stdin and writes one result to stdout, so the extension host can run it without importing the module. The image keeps no schedule and serves one claim per run, exactly like the library.
+`eshu-collector-grafana` reads live Grafana metadata and returns checked fact records that Eshu stores as observability evidence. It ships both as a Go library and as a runnable `cmd/collector` binary and container image: one bounded work request (a claim) goes in on stdin and one `collector-sdk/v1alpha1` result comes out on stdout. Neither keeps a schedule or writes to Grafana.
 
 ```mermaid
 flowchart LR
-    H["Eshu core host"] -->|"one claim"| L["This library"]
+    H["Eshu core host"] -->|"one claim"| L["eshu-collector-grafana"]
     L -->|"eight GET reads"| G["Grafana API"]
     L -->|"one result with facts"| H
 ```
 
-Same picture in words: the host gives this library a claim, the library asks Grafana what it has, and the host receives facts to store. Nothing here runs on its own schedule.
-
 ## Should you reach for this?
 
-Reach for it if you're building or testing the Eshu host path that tracks live dashboards, folders, datasources, alert rules, contact points, and active alerts (six fact kinds, version `0.1.7`, read from eight read-only GET endpoints). It answers questions like "what dashboards, rules, routing policies, and alerts does that Grafana actually serve right now?"
+Use this collector when Eshu needs live observations of Grafana dashboards, folders, datasources, alert rules, contact points, and active alerts (six fact kinds, collector version `0.1.7`, read from eight read-only GET endpoints).
 
-Skip it if you want a standalone exporter, a dashboard backup tool, or anything that writes to Grafana. The library can't run without a host and the image can't run without a claim on stdin; neither keeps a schedule. Both never write to Grafana. Facts carry plaintext structural metadata (titles, names, folder references, tags, sanitized URLs, panel datasource/metric/query/label references, non-secret contact point routing metadata, and active alert metadata) alongside legacy SHA-256 fingerprints while strictly redacting credentials, secrets, webhook URLs, routing/integration keys, bearer tokens, passwords, auth headers, and private contact emails or phones. Those never belong in a fact. See [the facts reference](docs/reference/facts.md) for the exact endpoint and kind contract.
+Skip it if you want a standalone exporter, a dashboard backup tool, or anything that mutates Grafana. The binary runs one claim per invocation from stdin and never modifies Grafana.
 
-One design point to carry with you: the host request carries no grant — host-side admission already allowed the claim — so collection proceeds and only a delivered-but-unusable grant ends the claim with zero facts. See `grant.example.json` for the grant shape `Check` enforces when one arrives.
+Facts carry plaintext structural metadata (titles, names, folder references, tags, sanitized URLs, panel datasource/metric/query/label references, non-secret contact point routing metadata, and active alert metadata) alongside legacy SHA-256 fingerprints while strictly redacting credentials, secrets, webhook URLs, routing/integration keys, bearer tokens, passwords, auth headers, and private contact emails or phones. See [the facts reference](docs/reference/facts.md) for the exact endpoint and kind contract.
 
-## The shortest way in
+Host requests carry no grant field — host-side admission already allowed the claim — so collection proceeds when no grant is delivered and fails closed only when a delivered grant is invalid. See [`grant.example.json`](grant.example.json) for the grant shape enforced when one is present.
 
-Add it to your host module and call it once per claim:
+## Quickstart
+
+### Run one claim with `cmd/collector`
+
+Copy or edit [`request.example.json`](request.example.json) so `config.targets[0].base_url` points to your Grafana URL, export a Grafana Service Account token in the environment variable named by `token_env` (`GRAFANA_TOKEN`), and pipe the request into `cmd/collector`:
+
+```bash
+export GRAFANA_TOKEN="glsa_your_service_account_token"
+export ESHU_GRAFANA_COLLECTOR_INSTANCE_ID="collector-grafana"
+
+go run ./cmd/collector --sdk-stdio < request.example.json
+```
+
+`cmd/collector` also accepts no flags (defaulting to `--sdk-stdio`). To run the published container image with the same request file:
+
+```bash
+docker run --rm -i \
+  -e GRAFANA_TOKEN \
+  -e ESHU_GRAFANA_COLLECTOR_INSTANCE_ID=collector-grafana \
+  ghcr.io/eshu-hq/eshu-collector-grafana < request.example.json
+```
+
+For host-managed activation, see [`config.example.yaml`](config.example.yaml) and [`manifest.yaml`](manifest.yaml).
+
+### Use the Go library
 
 ```bash
 go get github.com/eshu-hq/eshu-collector-grafana
@@ -36,33 +56,56 @@ import (
 )
 ```
 
-You build a source with `grafana.NewClaimedSource`, then call `Collect(ctx, claim, grant)` for each claim. If a delivered grant is wrong, the call fails before anything talks to Grafana, which is exactly what you want; an absent grant proceeds under host-side admission. Full field-by-field notes live in [the configuration reference](docs/reference/configuration.md), and the wiring walkthrough in [the usage guide](docs/guides/usage.md).
+Build a source with `grafana.NewClaimedSource`, then call `Collect(ctx, claim, grant)` for each claim. If a delivered grant is invalid, the call fails before any HTTP request reaches Grafana; an absent grant proceeds under host-side admission.
 
-## A quick tour of the docs
+## Grafana authentication
 
-| Start here when… | Read |
+`eshu-collector-grafana` authenticates to Grafana with **Bearer token authentication only** (`Authorization: Bearer <token>`). Basic auth, inline credentials in `base_url`, and unauthenticated requests are not supported; an empty token fails source construction before any request is sent.
+
+Create a **Grafana Service Account** and generate a Service Account token (`glsa_...`):
+
+- **Minimum role:** `Viewer` (read-only).
+- **Read-only endpoints accessed:**
+  - `GET /api/search` (folders and dashboards)
+  - `GET /api/datasources` (datasources)
+  - `GET /api/dashboards/uid/{uid}` (dashboard detail and panel queries)
+  - `GET /api/folders/{uid}` (folder metadata when omitted from search)
+  - `GET /api/v1/provisioning/alert-rules` (alert rules)
+  - `GET /api/v1/provisioning/contact-points` (notification contact points)
+  - `GET /api/v1/provisioning/policies` (notification routing policies)
+  - `GET /api/alertmanager/grafana/api/v2/alerts` (active alerts)
+- **RBAC and partial-permission behavior:** If your Grafana deployment restricts `/api/datasources` or `/api/v1/provisioning/*` beyond the built-in `Viewer` role, grant read-only RBAC permissions for datasources and alerting provisioning. An HTTP `403` on an individual endpoint emits an `observability.coverage_warning` (`permission_hidden`) and returns a `partial` result so readable endpoints still emit facts. An HTTP `401` fails the claim terminally as `auth_denied`.
+- **Environment variables (`cmd/collector`):**
+  - The variable named by `config.targets[].token_env` (for example `GRAFANA_TOKEN`): supplies the Bearer token. Secrets travel only by env var name, never inline in config.
+  - `ESHU_GRAFANA_COLLECTOR_INSTANCE_ID` (optional): binds the process to one collector instance ID (claims for another instance fail terminally). When unset, the handler falls back to `claim.instance_id`.
+
+Full field tables live in [the configuration reference](docs/reference/configuration.md) and wiring details in [the usage guide](docs/guides/usage.md).
+
+## Documentation
+
+| Topic | Document |
 | --- | --- |
-| you want to know how a claim becomes facts | [docs/architecture](docs/architecture/README.md) |
-| you're wiring the library into a host | [the usage guide](docs/guides/usage.md) |
-| you're about to push a change | [docs/contributing](docs/contributing/README.md) |
-| you want the full map | [docs/README.md](docs/README.md) |
-| you learn from pictures | [docs/diagrams](docs/diagrams/README.md) |
+| Architecture, data flow, and boundaries | [docs/architecture/README.md](docs/architecture/README.md) |
+| Host wiring, auth setup, and test seams | [docs/guides/usage.md](docs/guides/usage.md) |
+| Activation config, env vars, and Go API fields | [docs/reference/configuration.md](docs/reference/configuration.md) |
+| Emitted fact kinds, endpoints, and SDK pins | [docs/reference/facts.md](docs/reference/facts.md) |
+| Full docs index | [docs/README.md](docs/README.md) |
 
-Package comments in `grafana/doc.go` and `grant/grant.go` are worth a look too. They're short.
+Package comments in [`doc.go`](doc.go), [`grafana/doc.go`](grafana/doc.go), and [`grant/grant.go`](grant/grant.go) document each package's contract.
 
-## Neighbors worth knowing
+## Related repositories
 
-- [eshu](https://github.com/eshu-hq/eshu): core, plus the host that will import this library and own admission, storage, and claims.
-- [eshu-sdk](https://github.com/eshu-hq/eshu-sdk): the collector and fact-schema modules pinned in [the facts reference](docs/reference/facts.md).
-- [eshu-deploy](https://github.com/eshu-hq/eshu-deploy): deployment for Eshu components. This repo publishes its image to GHCR on release tags; the manifest names the component package the deployment consumes.
-- [Collector and Reducer Readiness](https://github.com/eshu-hq/eshu/blob/main/docs/public/reference/collector-reducer-readiness.md), [Start Here](https://github.com/eshu-hq/eshu/blob/main/docs/public/start-here.md), and the 31-repo [Repository Map](https://github.com/eshu-hq/eshu/blob/main/REPOSITORIES.md).
+- [eshu](https://github.com/eshu-hq/eshu): core platform and extension host owning admission, storage, and claims.
+- [eshu-sdk](https://github.com/eshu-hq/eshu-sdk): collector protocol and fact-schema modules pinned in [the facts reference](docs/reference/facts.md).
+- [eshu-deploy](https://github.com/eshu-hq/eshu-deploy): deployment manifests for Eshu components. Releases publish the container image to GHCR.
+- [Collector and Reducer Readiness](https://github.com/eshu-hq/eshu/blob/main/docs/public/reference/collector-reducer-readiness.md), [Start Here](https://github.com/eshu-hq/eshu/blob/main/docs/public/start-here.md), and the [Repository Map](https://github.com/eshu-hq/eshu/blob/main/REPOSITORIES.md).
 
-## Hacking on it
+## Development
 
-Run `make ci` before you push. That covers lint, tests, and the race lane with its coverage floor. Details sit in [CONTRIBUTING.md](CONTRIBUTING.md) and the closing notes of [the usage guide](docs/guides/usage.md).
+Run `make ci` before pushing. That runs lint, unit tests, and the race lane with its coverage floor. Details are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Contributing, security, and license
 
-Contributions go through [CONTRIBUTING.md](CONTRIBUTING.md). Please keep Go files under 500 lines and don't lower the coverage floor.
+Contributions go through [CONTRIBUTING.md](CONTRIBUTING.md). Keep Go files under 500 lines and do not lower the coverage floor.
 
-The license is MIT; see [LICENSE](LICENSE). Source files also carry an SPDX MIT header. Report security problems privately through [GitHub Private Vulnerability Reporting](https://github.com/eshu-hq/eshu/security/advisories/new); see the [organization security policy](https://github.com/eshu-hq/.github/blob/main/SECURITY.md). Do not open a public issue for a vulnerability.
+The license is MIT; see [LICENSE](LICENSE). Source files carry an SPDX MIT header. Report security problems privately through [GitHub Private Vulnerability Reporting](https://github.com/eshu-hq/eshu/security/advisories/new); see the [organization security policy](https://github.com/eshu-hq/.github/blob/main/SECURITY.md). Do not open a public issue for a vulnerability.

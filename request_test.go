@@ -4,8 +4,11 @@
 package collector
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -147,5 +150,31 @@ func TestParseRequestRejectsBadInput(t *testing.T) {
 				t.Fatalf("ParseRequest(%q) = nil, want an error", tc.name)
 			}
 		})
+	}
+}
+
+// TestRequestExampleParsesAndValidates proves the committed sanitized
+// request.example.json fixture matches the wire request contract and
+// activation config parser.
+func TestRequestExampleParsesAndValidates(t *testing.T) {
+	t.Parallel()
+
+	raw, err := os.ReadFile("request.example.json")
+	if err != nil {
+		t.Fatalf("read request.example.json: %v", err)
+	}
+	req, err := ParseRequest(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("ParseRequest(request.example.json) error = %v, want nil", err)
+	}
+	settings, err := ParseSettings(req.Config, req.Claim.Scope.ID, testEnv)
+	if err != nil {
+		t.Fatalf("ParseSettings(request.example.json) error = %v, want nil", err)
+	}
+	if len(settings.Targets) != 1 {
+		t.Fatalf("targets = %d, want 1", len(settings.Targets))
+	}
+	if want := Contract(); !reflect.DeepEqual(req.Contract, want) {
+		t.Fatalf("contract = %+v, want %+v", req.Contract, want)
 	}
 }

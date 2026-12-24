@@ -1,52 +1,75 @@
 # Architecture
 
-You're the host author here, so let's walk the path your code actually drives. This repo has no `cmd/` program, no `Dockerfile`, no `manifest.yaml`, and no activation file. Your host imports two packages and does the driving. Scheduling, admission, storage, and retries stay on your side of the fence.
+`eshu-collector-grafana` runs one bounded Grafana collection per claim. It ships both as Go packages (`collector`, `grafana`, `grant`) and as a standalone `cmd/collector` binary and container image (`Dockerfile`, `manifest.yaml`, `config.example.yaml`, `request.example.json`). Scheduling, admission, storage, and retries remain with the Eshu core host.
 
-## The trip a claim takes
+## How a claim flows
 
-See [Diagrams](../diagrams/README.md) for the picture.
+```mermaid
+flowchart LR
+    H["Eshu core host"] -->|"claim + config (stdin or Go call)"| S["ClaimedSource.Collect"]
+    S --> C["HTTPClient"]
+    C -->|"eight GET reads"| G["Grafana API"]
+    C --> N["Bounded CollectionResult"]
+    N --> E["Envelope constructors"]
+    E -->|"collector.Result"| H
+```
 
-In words: your host hands over a claim, the library picks the target the claim names, fetches bounded metadata, wraps it as facts, and returns one `collector.Result`. If Grafana misbehaves, you get a classified failure instead, and you decide what happens next. The library doesn't pick retry timing for you.
+In plain steps: the host hands over a claim (either over stdin as a `collector-sdk/v1alpha1` JSON request to `cmd/collector` or via Go calls into `grafana.ClaimedSource`), the collector validates the claim and matches its scope to a configured target, fetches bounded metadata across eight read-only GET endpoints, wraps the snapshot into facts, and returns one `collector.Result`. If Grafana fails, the collector returns a classified failure and leaves retry policy to the host.
 
-Here's the grant check up close: `Collect` validates a delivered grant, and a bad one ends the call right there. The host delivers none, so live claims proceed under host-side admission.
+## Grant enforcement
 
-See [Diagrams](../diagrams/README.md) for the picture.
+```mermaid
+sequenceDiagram
+    participant Host
+    participant Collect as ClaimedSource.Collect
+    participant Grant as grant.Check
+    participant Grafana as Grafana API
+    Host->>Collect: Collect(ctx, claim, grant)
+    Collect->>Grant: Check(grant, now) if delivered
+    alt grant delivered but invalid
+        Grant-->>Collect: ErrDenied (wrapped)
+        Collect-->>Host: terminal failure, no provider contact
+    else grant absent or valid
+        Collect->>Collect: match claim to configured target
+        Collect->>Grafana: eight bounded GET reads
+        Grafana-->>Collect: metadata
+        Collect-->>Host: Result with facts
+    end
+```
 
-Text version, step by step: the host calls `Collect`, a delivered grant gets validated (absent grants proceed), and only a good-or-absent grant leads to target matching and Grafana reads. A good read comes back as a result full of facts.
+Host requests carry no grant field because host-side admission already authorized the claim. When a grant is absent, `Collect` proceeds; when a grant is delivered, `grant.Check` validates it before any HTTP call reaches Grafana and fails closed with `ErrDenied` on any mismatch.
+
+## Key vocabulary
+
+- **Claim** — one bounded unit of work from the host, carrying collector instance, scope, and generation identity.
+- **Grant** — a core-issued permission record covering producer identity, version, scope, exact fact kinds, schema versions, and expiry.
+- **Observed vs declared** — this collector reports only what Grafana serves live (observed). Declared state belongs to core and GitOps collectors. `declared_uids` and `observed_only_hint` only attach comparison hints.
+- **Fingerprint** — a SHA-256 hash emitted alongside sanitized metadata so downstream consumers can correlate values without storing raw secrets or unsanitized URLs.
 
 ## What comes out
 
-The `grafana` package emits six kinds of fact. Each one carries schema version `1.0.0` and source confidence `reported`, which just means Grafana itself told us the value.
+The `grafana` package emits six fact kinds, each at schema version `1.0.0` with source confidence `reported`:
 
-| Kind | You'll see one per… | Which read feeds it |
+| Kind | Emitted per | Endpoints |
 | --- | --- | --- |
-| `observability.source_instance` | configured Grafana target | the target you configured |
-| `observability.observed_dashboard` | folder, dashboard, or datasource seen live | `GET /api/search`, `GET /api/datasources`, `GET /api/dashboards/uid/{uid}`, `GET /api/folders/{uid}` |
+| `observability.source_instance` | configured Grafana target | target summary and stats |
+| `observability.observed_dashboard` | folder, dashboard, or datasource | `GET /api/search`, `GET /api/datasources`, `GET /api/dashboards/uid/{uid}`, `GET /api/folders/{uid}` |
 | `observability.observed_rule` | live alert rule | `GET /api/v1/provisioning/alert-rules` |
 | `observability.contact_point` | notification contact point and routing policy | `GET /api/v1/provisioning/contact-points`, `GET /api/v1/provisioning/policies` |
 | `observability.active_alert` | firing, pending, or suppressed alert | `GET /api/alertmanager/grafana/api/v2/alerts` |
-| `observability.coverage_warning` | gap we want you to know about | any read above that hit a limit or a snag |
+| `observability.coverage_warning` | permission gap, rate limit, staleness, unsupported endpoint, or truncation | any read above |
 
-A warning covers the honest imperfections: data your token can't see, throttling, stale evidence, a partial read, or a resource class that hit its cap. When a read comes back partial or truncated, the result says so with a partial state and a warning status. You'll never mistake a clipped snapshot for a complete one.
+When a read is partial or hits a client-side limit (`resource_limit` or `max_search_pages`), the returned `collector.Result` sets `state: partial` and includes a warning status so clipped snapshots are never treated as complete.
 
-Facts carry plaintext structural metadata (titles, names, folder references, tags, sanitized URLs, panel datasource/metric/query/label references, non-secret routing targets, and active alert metadata) alongside legacy SHA-256 fingerprints for backward compatibility. Datasource credentials (`basicAuthPassword`, `secureJsonData`), webhook secrets, `routing_key`, `integration_key`, bearer tokens, passwords, auth headers, and private contact emails or phones stay out. Always.
+Facts carry plaintext structural metadata (titles, names, folder references, tags, sanitized URLs, panel datasource/metric/query/label references, non-secret contact point targets, and active alert metadata) alongside legacy SHA-256 fingerprints. Datasource credentials (`basicAuthPassword`, `secureJsonData`), webhook secrets, `routing_key`, `integration_key`, bearer tokens, passwords, auth headers, and private contact emails or phones are always redacted.
 
-## The two packages, up close
+## Package layout
 
-The `grafana` package does the collecting. Its package comment in `grafana/doc.go` puts the boundary well: it reads configured targets and emits metadata-only facts for the `collector-sdk/v1alpha1` wire contract, while core owns admission, projection, persistence, claim mutation, and fencing (the guard against stale writers). The package was extracted from the in-tree producer in `eshu-hq/eshu` (`go/internal/collector/observability/grafana`, #8857), and it leans on the pinned SDK modules for payload encoding, HTTP transport, and failure classification.
+- **Root package (`collector`)** (`request.go`, `config.go`, `handler.go`, `contract.go`, `manifest_embed.go`): decodes `collector-sdk/v1alpha1` stdin requests, validates activation config, resolves `token_env` and `ESHU_GRAFANA_COLLECTOR_INSTANCE_ID` from the environment, and embeds `manifest.yaml`.
+- **`cmd/collector`**: stdin/stdout CLI entrypoint (`--sdk-stdio` default) plus the `seed` subcommand used by the extension host init container to stage the binary and embedded manifest.
+- **`grafana`**: claim-driven collection (`NewClaimedSource`, `ClaimedSource.Collect`), bounded REST client (`NewHTTPClient`), envelope constructors (`New*Envelope`), redaction, and locked schema version enforcement (`SchemaVersionForKind`, `CheckSchemaVersion`).
+- **`grant`**: emission-edge grant validation (`Check`, `CoveredKinds`, `ErrDenied`) verifying producer `dev.eshu.collector.grafana`, version `0.1.7`, scope `grafana`, the exact six observed kinds at schema `1.0.0`, and expiry (plus 720-hour max lifetime when `IssuedAt` is populated). Signature verification is not implemented in this package because issuance is core-owned.
 
-Names you'll touch most:
+## Boundaries
 
-- `NewClaimedSource` validates your config and builds the source. Disabled targets get skipped before any client exists, and you need at least one enabled target or construction fails.
-- `ClaimedSource.Collect` runs one claim end to end: delivered-grant check first (absent grants proceed under host-side admission), then claim checks (instance ID, collector kind, source system `grafana`, generation ID), then the fetch.
-- `NewHTTPClient` builds the built-in bounded REST client. It sends your token as a Bearer header and sticks to the eight GET endpoints in the table.
-- The six `New*Envelope` constructors turn bounded evidence into wire facts. You'll rarely call them directly, but they're there if you assemble results yourself.
-- `SchemaVersionForKind` and `CheckSchemaVersion` enforce the locked `1.0.0` map in `grafana/schema.go`. Unknown kinds and foreign versions fail closed.
-
-A few types carry data between fetch and fact: `Resource` for a folder, dashboard, or datasource, `AlertRule` for a rule, `ContactPoint` for a notification contact point and its routing policies, `ActiveAlert` for a live alert, `Warning` for a coverage gap, and `CollectionResult` for the whole snapshot plus counters. `EvidenceClient` is the seam your tests can fake, and `MetricsRecorder` is the seam your host wires to its own signals. `DiscardMetrics()` gives you a quiet no-op when you don't care.
-
-The `grant` package guards the exit. Roads in Eshu are picky about who may emit core-owned kinds, so `Check` verifies the whole bundle at every emission: producer `dev.eshu.collector.grafana`, version `0.1.7`, scope `grafana`, exactly those six kinds at schema `1.0.0`, and a sane lifetime (expiring in the future; when issuance is known it must be in the past and within the 720-hour cap — the host registry records no issuance time, so delivered grants are held to expiry only). Extra kinds fail too, because declared Grafana evidence belongs to core and GitOps sources, not here. One honest caveat from the code: this checks shape and expiry only. There's no signature verification yet, since core hasn't defined a signature scheme. `CoveredKinds` hands you a copy of the allowed set, and every denial wraps `ErrDenied` so you can test for it cleanly.
-
-## Lines this library won't cross
-
-It helps to know the refusals up front. This library never persists anything, so there's no database, graph, queue, or lease handle hiding inside. It never emits declared kinds, never decides admission or projection, and never puts tokens, credential-bearing URLs, datasource credentials, webhook or routing secrets, private contact emails or phones, or raw provider response bodies into a fact, a log line, or a status. If you need any of that, you're in the wrong repo, and core is the place to look.
+This collector never persists state (no database, graph, queue, or lease handle), never writes to Grafana, never emits declared fact kinds, never decides admission or retry timing, and never places tokens, credential-bearing URLs, datasource credentials, webhook or routing secrets, private emails/phones, or raw provider response bodies into facts, logs, or statuses.

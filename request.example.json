@@ -1,0 +1,92 @@
+{
+  "protocol_version": "collector-sdk/v1alpha1",
+  "claim": {
+    "component_id": "dev.eshu.collector.grafana",
+    "instance_id": "collector-grafana",
+    "collector_kind": "grafana",
+    "source_system": "grafana",
+    "scope": {
+      "id": "grafana:parity:prod",
+      "kind": "grafana_instance"
+    },
+    "source_run_id": "example-run-1",
+    "generation_id": "grafana:example:1",
+    "work_item_id": "example-work-1",
+    "fencing_token": "1",
+    "attempt": 1,
+    "deadline": "2099-01-01T00:00:00Z",
+    "config_handle": "example-config"
+  },
+  "contract": {
+    "protocol_version": "collector-sdk/v1alpha1",
+    "facts": [
+      {
+        "kind": "observability.source_instance",
+        "schema_versions": [
+          "1.0.0"
+        ],
+        "source_confidence": [
+          "reported"
+        ]
+      },
+      {
+        "kind": "observability.observed_dashboard",
+        "schema_versions": [
+          "1.0.0"
+        ],
+        "source_confidence": [
+          "reported"
+        ]
+      },
+      {
+        "kind": "observability.observed_rule",
+        "schema_versions": [
+          "1.0.0"
+        ],
+        "source_confidence": [
+          "reported"
+        ]
+      },
+      {
+        "kind": "observability.contact_point",
+        "schema_versions": [
+          "1.0.0"
+        ],
+        "source_confidence": [
+          "reported"
+        ]
+      },
+      {
+        "kind": "observability.active_alert",
+        "schema_versions": [
+          "1.0.0"
+        ],
+        "source_confidence": [
+          "reported"
+        ]
+      },
+      {
+        "kind": "observability.coverage_warning",
+        "schema_versions": [
+          "1.0.0"
+        ],
+        "source_confidence": [
+          "reported"
+        ]
+      }
+    ]
+  },
+  "config": {
+    "targets": [
+      {
+        "provider": "grafana",
+        "scope_id": "grafana:parity:prod",
+        "instance_id": "grafana-parity",
+        "base_url": "https://grafana.example.test",
+        "token_env": "GRAFANA_TOKEN",
+        "resource_limit": 50,
+        "enabled": true
+      }
+    ]
+  }
+}

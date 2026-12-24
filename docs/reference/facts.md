@@ -37,6 +37,6 @@ Exact pins from `go.mod`, with no `replace` directives. If these ever drift from
 | Module | Pin |
 | --- | --- |
 | `github.com/eshu-hq/eshu-sdk/collector` | `v0.2.0-rc.4` |
-| `github.com/eshu-hq/eshu-sdk/factschema` | `v0.1.0-rc.21` |
+| `github.com/eshu-hq/eshu-sdk/factschema` | `v0.1.0-rc.23` |
 
 The module itself is `github.com/eshu-hq/eshu-collector-grafana` and `go.mod` asks for Go `1.26.12`. One known gap to keep in mind: the pinned `factschema` has no per-kind schema-version helper yet, so the locked `1.0.0` map lives in `grafana/schema.go` until the SDK grows one. Don't widen that map on your own.
