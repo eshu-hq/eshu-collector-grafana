@@ -55,7 +55,7 @@ func ParseSettings(raw map[string]any, claimScopeID string, getenv func(string) 
 	decoder := json.NewDecoder(bytes.NewReader(encoded))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&decoded); err != nil {
-		return Settings{}, configErrorf("decode grafana collector config: %s", decodeReason(err))
+		return Settings{}, configWrap(decodeFailure("decode grafana collector config", err))
 	}
 	if len(decoded.Targets) == 0 {
 		return Settings{}, configErrorf("grafana collector requires at least one target")
@@ -65,7 +65,7 @@ func ParseSettings(raw map[string]any, claimScopeID string, getenv func(string) 
 	for i, item := range decoded.Targets {
 		mapped, err := mapActivationTarget(item, getenv)
 		if err != nil {
-			return Settings{}, configErrorf("targets[%d]: %s", i, err.Error())
+			return Settings{}, configErrorf("targets[%d]: %w", i, err)
 		}
 		// Mirror NewClaimedSource: disabled targets are dropped before
 		// client construction, so a disabled scope is never contacted and
@@ -140,15 +140,25 @@ func parseOptionalDuration(raw string) (time.Duration, error) {
 	}
 	duration, err := time.ParseDuration(trimmed)
 	if err != nil {
-		return 0, configErrorf("invalid stale_after %q", raw)
+		return 0, configWrap(redactedError{msg: fmt.Sprintf("invalid stale_after %q", raw), err: err})
 	}
 	return duration, nil
 }
 
-type configError struct{ message string }
+// configError is an activation config failure. It keeps the underlying cause
+// on the chain so errors.Is and errors.As see through it.
+type configError struct{ err error }
 
-func (e configError) Error() string { return e.message }
+// Error renders the operator-facing activation config message.
+func (e configError) Error() string { return "invalid grafana activation config: " + e.err.Error() }
 
+// Unwrap returns the underlying cause.
+func (e configError) Unwrap() error { return e.err }
+
+// configErrorf builds a configError from a format that may use %w.
 func configErrorf(format string, args ...any) configError {
-	return configError{message: "invalid grafana activation config: " + fmt.Sprintf(format, args...)}
+	return configError{err: fmt.Errorf(format, args...)}
 }
+
+// configWrap wraps an existing cause as a configError without rewording it.
+func configWrap(err error) configError { return configError{err: err} }
