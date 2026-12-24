@@ -172,3 +172,23 @@ func TestRunSeedFailsWhenDestIsAFile(t *testing.T) {
 		t.Fatal("seed into a file path must fail")
 	}
 }
+
+type failingWriter struct{}
+
+var errTestWrite = errors.New("test writer fails")
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errTestWrite }
+
+func TestRunSeedFailsWhenStdoutWriteFails(t *testing.T) {
+	dest := t.TempDir()
+	var stderr bytes.Buffer
+	err := run(context.Background(),
+		[]string{"seed", "--dest", dest},
+		nil, failingWriter{}, &stderr, func(string) string { return "" })
+	if err == nil {
+		t.Fatal("seed with a failing report writer must fail")
+	}
+	if !errors.Is(err, errTestWrite) {
+		t.Fatalf("run() error = %v, want errors.Is %v", err, errTestWrite)
+	}
+}
