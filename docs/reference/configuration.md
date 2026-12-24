@@ -1,49 +1,85 @@
 # Configuration reference
 
-There is no config file in this repo. Your host builds Go values and passes them to `grafana.NewClaimedSource`. This page is the field-by-field table for those values; the wiring walkthrough is the [usage guide](../guides/usage.md).
+`eshu-collector-grafana` accepts configuration in two forms:
 
-## SourceConfig, field by field
+1. **Activation config (JSON/YAML)** passed to `cmd/collector` inside the `config` field of a stdin request (see [`request.example.json`](../../request.example.json) and [`config.example.yaml`](../../config.example.yaml)) and parsed by `collector.ParseSettings`.
+2. **Go structs** (`grafana.SourceConfig` and `grafana.TargetConfig`) passed directly to `grafana.NewClaimedSource`.
 
-You describe the instance once, then list the Grafana targets it may read.
+For authentication walkthroughs and wiring examples, see [the usage guide](../guides/usage.md).
 
-| Field | What to put there |
+## Authentication and environment variables
+
+`grafana.HTTPClient` supports **Bearer token authentication only** (`Authorization: Bearer <token>`). Basic auth, inline URL credentials (`https://user:pass@...`), and unauthenticated requests are rejected before any provider call. Use a **Grafana Service Account token** with at least the read-only **`Viewer`** role (plus read-only RBAC permissions for datasources and alerting provisioning if restricted beyond `Viewer`).
+
+| Env var (`cmd/collector`) | Required | Behavior |
+| --- | --- | --- |
+| `<targets[].token_env>` (e.g., `GRAFANA_TOKEN`) | Yes | Supplies the Grafana Service Account Bearer token for that target. Secrets travel only by env var name, never inline in config. An unset or empty value fails source construction before any HTTP request. |
+| `ESHU_GRAFANA_COLLECTOR_INSTANCE_ID` | No | Pins the process to one collector instance ID. When set, claims for a different `claim.instance_id` fail terminally. When unset, `Handler` falls back to `claim.instance_id` (failing terminally only if both are blank). |
+
+When embedding the `grafana` package directly in Go, no environment variables are read; pass the resolved Bearer token string in `TargetConfig.Token`.
+
+## Activation config (`config` object)
+
+`collector.ParseSettings` decodes the request `config` object with unknown fields rejected (`DisallowUnknownFields`). Top-level `provider` and `scope_id` envelope keys are accepted alongside `targets`.
+
+### `targets[]` fields
+
+| JSON / YAML key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `provider` | string | `"grafana"` | Must be empty or `"grafana"`; any other value fails validation. |
+| `scope_id` | string | required | Scope identifier matched against `claim.scope.id`. Must be unique across enabled targets. Unconfigured claim scopes return a retryable failure. |
+| `instance_id` | string | required | Recorded as the fact source instance ID. Keep stable to preserve fact keys. |
+| `base_url` | string | required | Grafana origin URL (trailing slashes trimmed; userinfo rejected). |
+| `token_env` | string | required | Name of the environment variable holding the Grafana Bearer token (for example `GRAFANA_TOKEN`). |
+| `resource_limit` | int | `100` | Maximum records per resource class (`0` uses `100`; maximum `10000`). Exceeding the cap emits a `truncated` coverage warning and `partial` result. |
+| `max_search_pages` | int | `10` | Maximum `/api/search` pages fetched per target (`0` uses `10`; maximum `100`). Exhausting the cap emits a `truncated` warning. |
+| `dashboard_concurrency` | int | `5` | Worker pool size for `/api/dashboards/uid/{uid}` and `/api/folders/{uid}` detail fetches (`0` uses `5`; maximum `16`). |
+| `stale_after` | duration string | none | Go duration string (for example `"30m"` or `"24h"`). Dashboards, folders, and rules older than this window are marked stale with a `stale` warning. Invalid durations fail closed. |
+| `enabled` | bool | `true` | Disabled targets are dropped before duplicate checks and client construction. At least one target must be enabled. |
+| `declared_uids` | string[] | empty | UIDs declared elsewhere (for example GitOps). Matching live resources get `matched_declared`; others stay `not_compared`. |
+| `observed_only_hint` | bool | `false` | When true, unmatched live resources are flagged `ManuallyCreated` with drift reason `manual_provider_resource`. |
+
+## Go API: `SourceConfig`
+
+| Field | Description |
 | --- | --- |
-| `CollectorInstanceID` | Required. This identity gets stamped into fact payloads, and each claim must match it. |
-| `Targets` | Your `TargetConfig` list. At least one target needs `Enabled: true`. |
-| `ClientFactory` | Optional. Leave it nil and you get the built-in HTTP client per target. Set it when your tests want a fake. |
-| `Now` | Optional clock override. Nil means `time.Now`, which is what you want outside tests. |
-| `Metrics` | Optional `MetricsRecorder`. The library records counts here and your host turns them into signals. `DiscardMetrics()` keeps things quiet. |
+| `CollectorInstanceID` | Required. Stamped into fact payloads; every claim's `InstanceID` must match it. |
+| `Targets` | Slice of `grafana.TargetConfig`. At least one target must have `Enabled: true`. |
+| `ClientFactory` | Optional. Nil selects `grafana.NewHTTPClient` per target. Set to inject a fake `EvidenceClient` in tests. |
+| `Now` | Optional clock override. Nil selects `time.Now`. |
+| `Metrics` | Optional `MetricsRecorder`. Use `grafana.DiscardMetrics()` for a no-op recorder. |
 
-## TargetConfig, field by field
+## Go API: `TargetConfig`
 
-The claim's scope picks the target, so give each target a scope ID you'll keep. Scope and instance IDs end up inside stable fact keys, and changing them later makes the same Grafana look like a brand-new source.
+Scope and instance IDs are part of stable fact keys; keep them unchanged for the same Grafana instance.
 
-| Field | What to put there |
+| Field | Description |
 | --- | --- |
-| `Provider` | Leave it empty or set `grafana`. Empty becomes `grafana`, and anything else fails validation. |
-| `ScopeID` | Required. A claim whose scope doesn't match a configured target comes back as a retryable failure with no facts. |
+| `Provider` | Empty or `"grafana"`. |
+| `ScopeID` | Required. Unique across enabled targets; unmatched claim scopes return a retryable failure. |
 | `InstanceID` | Required. Recorded as the fact source instance. |
-| `BaseURL` | Required. The Grafana origin. Trailing slashes get trimmed for you. |
-| `Token` | Required, and it's the token value itself. Read the next section before you wire this. Validation rejects an empty token. |
-| `ResourceLimit` | Cap on records per resource class. Zero picks the default of 100, and the ceiling is 10000. Hits turn into `truncated` warnings instead of silent loss. |
-| `MaxSearchPages` | Optional cap on `/api/search` pages walked per target. Zero picks the default of 10, and the ceiling is 100. Exhausting the page cap emits a `truncated` warning. |
-| `DashboardConcurrency` | Optional bounded concurrency for `/api/dashboards/uid/{uid}` and `/api/folders/{uid}` detail fetches. Zero picks the default of 5, and the ceiling is 16. |
-| `StaleAfter` | Evidence older than this window gets marked stale. |
-| `Enabled` | Disabled targets get ignored before any client is built, duplicates check and all. |
-| `DeclaredUIDs` | The set of UIDs you consider declared elsewhere. A live resource in this set earns `matched_declared`, and the rest stay `not_compared`. |
-| `ObservedOnlyHint` | Set it when unmatched live resources should read as likely hand-made in the UI. The fetch then flags them `ManuallyCreated`, which surfaces as a manual-provider-resource note in the fact. Matched resources stay untouched. |
+| `BaseURL` | Required. Grafana origin URL. Trailing slashes are trimmed; embedded userinfo is rejected. |
+| `Token` | Required. The resolved Bearer token string (not an env var name). Empty tokens fail validation. |
+| `ResourceLimit` | Per-class record cap (`0` -> `100`, max `10000`). |
+| `MaxSearchPages` | `/api/search` page cap (`0` -> `10`, max `100`). |
+| `DashboardConcurrency` | Detail-fetch concurrency (`0` -> `5`, max `16`). |
+| `StaleAfter` | `time.Duration` freshness threshold; zero disables staleness checks. |
+| `Enabled` | Disabled targets are ignored before client construction. |
+| `DeclaredUIDs` | `map[string]struct{}` of declared UIDs for `matched_declared` tagging. |
+| `ObservedOnlyHint` | Flags unmatched live resources as `ManuallyCreated`. |
 
-Duplicate `ScopeID` values across enabled targets fail construction, and so does a config with nothing enabled. It's better to find that out at startup than at first claim.
+## Exported API summary
 
-## The coded API at a glance
-
-| Name | What it does |
+| Symbol | Purpose |
 | --- | --- |
-| `grafana.NewClaimedSource(SourceConfig)` | Validates config and builds the claim-driven source. Disabled targets are skipped before any client exists. |
-| `ClaimedSource.Collect(ctx, claim, grant)` | Runs one claim: delivered-grant check (absent grants proceed), claim checks, bounded fetch, one `collector.Result` or a classified failure. |
-| `grafana.NewHTTPClient(HTTPClientConfig)` | The built-in bounded REST client. Sends the token as a Bearer header; sticks to the GET endpoints in [Facts](facts.md). |
-| `EvidenceClient` | The seam your tests can fake (`CollectObservedMetadata`). |
-| `MetricsRecorder` / `grafana.DiscardMetrics()` | The seam your host wires to its own signals, or a quiet no-op. |
-| `New*Envelope` constructors | Turn bounded evidence into wire facts, if you assemble results yourself. |
-| `SchemaVersionForKind` / `CheckSchemaVersion` | Enforce the locked `1.0.0` schema map; unknown kinds and foreign versions fail closed. |
-| `grant.Check(grant, now)` / `grant.CoveredKinds()` / `grant.ErrDenied` | The emission-edge grant check, a copy of the allowed kind set, and the denial every failure wraps. |
+| `collector.ParseRequest(r)` | Decodes and validates one `collector-sdk/v1alpha1` stdin request (capped at 1 MiB, unknown fields rejected). |
+| `collector.ParseSettings(raw, scopeID, getenv)` | Validates activation config and resolves `token_env` via `getenv`. |
+| `collector.Handler.Handle(ctx, req)` | Runs one decoded request end to end and returns an SDK `collector.Result`. |
+| `grafana.NewClaimedSource(SourceConfig)` | Validates config and builds a claim-driven Grafana source. |
+| `ClaimedSource.Collect(ctx, claim, grant)` | Checks any delivered grant, validates the claim, fetches bounded metadata, and returns a `collector.Result` or classified `transport.ProviderFailure`. |
+| `grafana.NewHTTPClient(HTTPClientConfig)` | Built-in bounded REST client sending `Authorization: Bearer <token>` across the eight GET endpoints in [Facts](facts.md). |
+| `grafana.EvidenceClient` | Interface (`CollectObservedMetadata`) for faking provider reads in tests. |
+| `grafana.MetricsRecorder` / `grafana.DiscardMetrics()` | Telemetry hook and no-op implementation. |
+| `grafana.New*Envelope` | Fact envelope constructors for the six emitted kinds. |
+| `grafana.SchemaVersionForKind` / `grafana.CheckSchemaVersion` | Enforce the locked `1.0.0` schema map for emitted kinds. |
+| `grant.Check(g, now)` / `grant.CoveredKinds()` / `grant.ErrDenied` | Emission-edge grant check, allowed kind set copy, and sentinel denial error. |

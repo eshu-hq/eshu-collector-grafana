@@ -2,24 +2,19 @@
 // Copyright (c) 2025-2026 eshu-hq
 
 // Package grant enforces the core-issued producer grant at the emission
-// edge of the extracted Grafana collector.
+// edge of the Grafana collector.
 //
-// The grant is issued by core under docs/public/reference/
-// component-producer-grants.md (#6709) and installed at cutover under the
-// #4047 gate. The draft terms live in producer-grant.manifest.DRAFT.yaml
-// in eshu-hq/eshu (go/cmd/collector-grafana, #8857): producer
-// dev.eshu.collector.grafana, version 0.1.2, scope grafana, authority mode
-// (draft terms as issued at 0.1.2; the enforced version is Version below)
-// core_issued_grant, covering the four observed kinds at schema 1.0.0 with
-// a 720h maximum lifetime when issuance is known (the host registry records
-// no issuance time, so delivered grants are held to a future expiry only).
+// Core issues producer grants for dev.eshu.collector.grafana (version
+// matching Version below, scope "grafana"), covering the six observed fact
+// kinds at schema 1.0.0 with a 720h maximum lifetime when issuance is
+// recorded (the host registry records no issuance time, so delivered grants
+// are held to a future expiry only).
 //
-// STUB: Check verifies grant shape, producer identity, version, scope,
-// kind coverage, schema versions, and expiry only. It does NOT verify a
-// core issuance signature — no signature scheme exists yet, and issuance
-// itself is core-owned. The host request carries no grant, so Check guards
-// only a delivered-but-wrong one; an absent grant proceeds under host-side
-// admission.
+// Check verifies grant shape, producer identity, version, scope, kind
+// coverage, schema versions, and expiry only. It does not verify a core
+// issuance signature; issuance itself is core-owned. The host request
+// carries no grant, so Check guards only a delivered-but-wrong one; an
+// absent grant proceeds under host-side admission.
 package grant
 
 import (
