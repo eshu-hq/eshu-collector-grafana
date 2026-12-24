@@ -9,7 +9,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	sdkseed "github.com/eshu-hq/eshu-sdk/collector/seed"
 
 	collector "github.com/eshu-hq/eshu-collector-grafana"
 )
@@ -18,8 +21,8 @@ func TestRunSeedWritesCollectorAndManifest(t *testing.T) {
 	dest := t.TempDir()
 	var stdout, stderr bytes.Buffer
 	if err := run(context.Background(),
-		[]string{"seed", "--dest", dest, "--image-ref", "ghcr.io/example/coll@sha256:0"},
-		nil, &stdout, &stderr, os.Getenv); err != nil {
+		[]string{"seed", "--dest", dest},
+		nil, &stdout, &stderr, func(string) string { return "" }); err != nil {
 		t.Fatalf("seed failed: %v", err)
 	}
 	bin := filepath.Join(dest, "collector")
@@ -84,25 +87,68 @@ func TestRunSeedFailsWhenManifestPathIsADirectory(t *testing.T) {
 	}
 }
 
-type failingWriter struct{}
-
-func (failingWriter) Write([]byte) (int, error) { return 0, errTestWrite }
-
-var errTestWrite = errors.New("test writer fails")
-
-func TestStageFromUnreadableSource(t *testing.T) {
-	if err := stageFrom(t.TempDir(), t.TempDir(), "x", &bytes.Buffer{}); err == nil {
-		t.Fatal("staging from a directory must fail the binary read")
+func TestRunSeedStampsImageRefIntoManifest(t *testing.T) {
+	dest := t.TempDir()
+	ref := "ghcr.io/example/coll@sha256:" + strings.Repeat("a", 64)
+	var stdout, stderr bytes.Buffer
+	if err := run(context.Background(),
+		[]string{"seed", "--dest", dest, "--image-ref", ref},
+		nil, &stdout, &stderr, os.Getenv); err != nil {
+		t.Fatalf("seed failed: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dest, "manifest.yaml"))
+	if err != nil {
+		t.Fatalf("read manifest: %v", err)
+	}
+	if !strings.Contains(string(got), "image: "+ref) {
+		t.Fatal("seeded manifest does not carry the stamped image reference")
+	}
+	if !strings.Contains(stdout.String(), "seeded collector sha256:") {
+		t.Fatalf("seed report = %q, want the binary line", stdout.String())
 	}
 }
 
-func TestStageFromFailingWriter(t *testing.T) {
-	self, err := os.Executable()
-	if err != nil {
-		t.Skip("needs own binary path")
+func TestRunSeedStampsImageRefFromEnvironment(t *testing.T) {
+	dest := t.TempDir()
+	ref := "ghcr.io/example/coll@sha256:" + strings.Repeat("b", 64)
+	getenv := func(key string) string {
+		if key == "COLLECTOR_IMAGE_REF" {
+			return ref + "\n"
+		}
+		return ""
 	}
-	if err := stageFrom(self, t.TempDir(), "x", failingWriter{}); err == nil {
-		t.Fatal("staging with a failing report writer must fail")
+	var stdout, stderr bytes.Buffer
+	if err := run(context.Background(), []string{"seed", "--dest", dest},
+		nil, &stdout, &stderr, getenv); err != nil {
+		t.Fatalf("seed failed: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dest, "manifest.yaml"))
+	if err != nil {
+		t.Fatalf("read manifest: %v", err)
+	}
+	if !strings.Contains(string(got), "image: "+ref) {
+		t.Fatal("seeded manifest does not carry the environment image reference")
+	}
+}
+
+func TestRunSeedErrorsKeepSDKCauses(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want error
+	}{
+		{"missing dest", []string{"seed"}, sdkseed.ErrUsage},
+		{"unknown flag", []string{"seed", "--bogus"}, sdkseed.ErrUsage},
+		{"bad image ref", []string{"seed", "--dest", "x", "--image-ref", "latest"}, sdkseed.ErrInvalidImageRef},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			err := run(context.Background(), tc.args, nil, &stdout, &stderr, func(string) string { return "" })
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("run() error = %v, want errors.Is %v", err, tc.want)
+			}
+		})
 	}
 }
 
