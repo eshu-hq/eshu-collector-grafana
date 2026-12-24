@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -173,7 +174,7 @@ func TestRequestExampleParsesAndValidates(t *testing.T) {
 	if len(settings.Targets) != 1 {
 		t.Fatalf("targets = %d, want 1", len(settings.Targets))
 	}
-	if len(req.Contract.Facts) != len(FactKinds()) {
-		t.Fatalf("contract facts = %d, want %d", len(req.Contract.Facts), len(FactKinds()))
+	if want := Contract(); !reflect.DeepEqual(req.Contract, want) {
+		t.Fatalf("contract = %+v, want %+v", req.Contract, want)
 	}
 }
