@@ -65,4 +65,4 @@ Run `make ci` before you push. That covers lint, tests, and the race lane with i
 
 Contributions go through [CONTRIBUTING.md](CONTRIBUTING.md). Please keep Go files under 500 lines and don't lower the coverage floor.
 
-There's no `SECURITY.md` and no `LICENSE` file in this repo yet. Source files carry an SPDX MIT header, so treat the code as MIT and don't go looking for a license file that isn't there.
+The license is MIT; see [LICENSE](LICENSE). Source files also carry an SPDX MIT header. Report security problems privately through [GitHub Private Vulnerability Reporting](https://github.com/eshu-hq/eshu/security/advisories/new); see the [organization security policy](https://github.com/eshu-hq/.github/blob/main/SECURITY.md). Do not open a public issue for a vulnerability.
