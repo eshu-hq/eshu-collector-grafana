@@ -37,7 +37,7 @@ sequenceDiagram
     end
 ```
 
-Host requests carry no grant field because host-side admission already authorized the claim. When a grant is absent, `Collect` proceeds; when a grant is delivered, `grant.Check` validates it before any HTTP call reaches Grafana and fails closed with `ErrDenied` on any mismatch.
+Host requests carry no grant field because host-side admission already authorized the claim. When a grant is absent (the exactly zero grant), `Collect` proceeds under that admission; when any non-zero grant is delivered, `grant.Check` validates it before any HTTP call reaches Grafana and fails closed with `ErrDenied` on any mismatch. This is an explicit trust boundary, not a placeholder: grant issuance, revocation, and the registry admission decision are core host responsibilities, and the core contract defines no grant signature scheme (no authority key, no signing envelope) for a collector to verify. The collector therefore invents no local signing protocol; its edge check is the fail-closed second gate that rejects any delivered grant deviating from the exact producer, version, scope, kind set, schema versions, and expiry core issues.
 
 ## Key vocabulary
 
@@ -68,7 +68,7 @@ Facts carry plaintext structural metadata (titles, names, folder references, tag
 - **Root package (`collector`)** (`request.go`, `config.go`, `handler.go`, `contract.go`, `manifest_embed.go`): decodes `collector-sdk/v1alpha1` stdin requests, validates activation config, resolves `token_env` and `ESHU_GRAFANA_COLLECTOR_INSTANCE_ID` from the environment, and embeds `manifest.yaml`.
 - **`cmd/collector`**: stdin/stdout CLI entrypoint (`--sdk-stdio` default) plus the `seed` subcommand used by the extension host init container to stage the binary and embedded manifest.
 - **`grafana`**: claim-driven collection (`NewClaimedSource`, `ClaimedSource.Collect`), bounded REST client (`NewHTTPClient`), envelope constructors (`New*Envelope`), redaction, and locked schema version enforcement (`SchemaVersionForKind`, `CheckSchemaVersion`).
-- **`grant`**: emission-edge grant validation (`Check`, `CoveredKinds`, `ErrDenied`) verifying producer `dev.eshu.collector.grafana`, version `0.1.7`, scope `grafana`, the exact six observed kinds at schema `1.0.0`, and expiry (plus 720-hour max lifetime when `IssuedAt` is populated). Signature verification is not implemented in this package because issuance is core-owned.
+- **`grant`**: emission-edge grant validation (`Check`, `CoveredKinds`, `ErrDenied`) verifying producer `dev.eshu.collector.grafana`, version `0.1.7`, scope `grafana`, the exact six observed kinds at schema `1.0.0`, and expiry (plus 720-hour max lifetime when `IssuedAt` is populated). Issuance and admission stay core-owned per the trust boundary above: core defines no grant signature scheme, so this package enforces the delivered grant's shape fail-closed instead of inventing a collector-local one.
 
 ## Boundaries
 
