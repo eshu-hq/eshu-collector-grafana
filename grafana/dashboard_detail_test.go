@@ -286,11 +286,11 @@ func TestHTTPClientDashboardDetailsPreservesRootAuthErrorOverCancellation(t *tes
 		DashboardConcurrency: 2,
 	})
 	if err == nil {
-		t.Fatal("CollectObservedMetadata() error = nil, want 401 GrafanaError")
+		t.Fatal("CollectObservedMetadata() error = nil, want 401 HTTPError")
 	}
-	var gErr GrafanaError
+	var gErr HTTPError
 	if !errors.As(err, &gErr) || gErr.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("CollectObservedMetadata() error = %v (%T), want GrafanaError with StatusCode 401", err, err)
+		t.Fatalf("CollectObservedMetadata() error = %v (%T), want HTTPError with StatusCode 401", err, err)
 	}
 	failure := classifiedProviderFailure(err)
 	if got := failure.FailureClass(); got != FailureAuthDenied {

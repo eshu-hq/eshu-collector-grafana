@@ -249,7 +249,7 @@ func TestCollectUnknownScopeIsRetryable(t *testing.T) {
 func TestCollectClassifiesProviderFailure(t *testing.T) {
 	t.Parallel()
 
-	providerErr := GrafanaError{Provider: "grafana", StatusCode: 429, Message: "Too Many Requests"}
+	providerErr := HTTPError{Provider: "grafana", StatusCode: 429, Message: "Too Many Requests"}
 	source := testSource(t, stubClient{err: providerErr})
 	_, err := source.Collect(context.Background(), testClaim(), testGrant())
 	if err == nil {

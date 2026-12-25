@@ -369,7 +369,7 @@ func TestNewHTTPClientRejectsUnsafeBaseURL(t *testing.T) {
 func TestClassifiedProviderFailureMarksRateLimitRetryable(t *testing.T) {
 	t.Parallel()
 
-	err := GrafanaError{StatusCode: http.StatusTooManyRequests, Message: "slow down"}
+	err := HTTPError{StatusCode: http.StatusTooManyRequests, Message: "slow down"}
 	failure := classifiedProviderFailure(err)
 	if failure.FailureClass() != FailureRateLimited {
 		t.Fatalf("FailureClass() = %q, want %q", failure.FailureClass(), FailureRateLimited)

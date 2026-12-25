@@ -40,8 +40,8 @@ const (
 	FailureTerminal = string(transport.FailureTerminal)
 )
 
-// GrafanaError carries a bounded HTTP provider failure.
-type GrafanaError = transport.HTTPError
+// HTTPError carries a bounded HTTP provider failure.
+type HTTPError = transport.HTTPError
 
 // ProviderFailure wraps a Grafana failure with a bounded failure class.
 type ProviderFailure = transport.ProviderFailure

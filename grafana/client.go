@@ -334,7 +334,7 @@ func (c HTTPClient) handleStatus(resp *http.Response, result *CollectionResult, 
 		warning.Reason = WarningRateLimited
 		result.Stats.RateLimits++
 	default:
-		return false, GrafanaError{Provider: "grafana", StatusCode: resp.StatusCode, Message: http.StatusText(resp.StatusCode)}
+		return false, HTTPError{Provider: "grafana", StatusCode: resp.StatusCode, Message: http.StatusText(resp.StatusCode)}
 	}
 	result.Warnings = append(result.Warnings, warning)
 	result.Stats.Partial = true
