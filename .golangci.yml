@@ -1,8 +1,7 @@
-# Org lint set for eshu-hq collector repos, pinned to golangci-lint v2.12.2
-# (the version Eshu installs in .github/workflows/test.yml and the version
-# this repo's CI installs). Linters are explicitly opted in so the set is
-# grep-able from this file; `default: none` keeps a vendor default from
-# silently adding a linter the org has not signed off on.
+# Org lint set for eshu-hq collector repos, pinned to golangci-lint v2.13.0
+# (the version this repo's CI installs). Linters are explicitly opted in
+# so the set is grep-able from this file; `default: none` keeps a vendor
+# default from silently adding a linter the org has not signed off on.
 #
 # gosimple is not named on purpose: golangci-lint v2 has no gosimple
 # linter, its S-series checks run inside staticcheck.
@@ -20,3 +19,7 @@ linters:
 formatters:
   enable:
     - gofumpt
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
