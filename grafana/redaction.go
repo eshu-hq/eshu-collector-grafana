@@ -4,11 +4,11 @@
 package grafana
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"net/url"
 	"regexp"
 	"strings"
+
+	"github.com/eshu-hq/eshu-sdk/collector/redact"
 )
 
 const (
@@ -67,15 +67,11 @@ var sensitiveKeyTokens = []string{
 	"addresses",
 }
 
-// fingerprint computes a byte-stable sha256 digest for legacy compatibility
-// fields alongside plaintext structural metadata.
+// fingerprint delegates to the collector SDK redact package so the
+// byte-stable sha256 digest for legacy compatibility fields stays defined
+// in exactly one place. Blank input yields "" in both implementations.
 func fingerprint(value string) string {
-	trimmed := strings.TrimSpace(value)
-	if trimmed == "" {
-		return ""
-	}
-	sum := sha256.Sum256([]byte(trimmed))
-	return "sha256:" + hex.EncodeToString(sum[:])
+	return redact.Fingerprint(value)
 }
 
 func setFingerprint(payload map[string]any, field string, value string) {
