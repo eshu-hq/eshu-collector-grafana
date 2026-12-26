@@ -1,6 +1,6 @@
 # eshu-collector-grafana
 
-`eshu-collector-grafana` reads live Grafana metadata and returns checked fact records that Eshu stores as observability evidence. It ships both as a Go library and as a runnable `cmd/collector` binary and container image: one bounded work request (a claim) goes in on stdin and one `collector-sdk/v1alpha1` result comes out on stdout. Neither keeps a schedule or writes to Grafana.
+`eshu-collector-grafana` reads live Grafana metadata and returns checked fact records that Eshu stores as observability evidence. Within Eshu's context graph, these facts link live dashboards, alert rules, active alerts, and datasources to the services and infrastructure they monitor across your delivery supply chain. It ships both as a Go library and as a runnable `cmd/collector` binary and container image: one bounded work request (a claim) goes in on stdin and one `collector-sdk/v1alpha1` result comes out on stdout. Neither keeps a schedule or writes to Grafana.
 
 ```mermaid
 flowchart LR
@@ -58,26 +58,27 @@ import (
 
 Build a source with `grafana.NewClaimedSource`, then call `Collect(ctx, claim, grant)` for each claim. If a delivered grant is invalid, the call fails before any HTTP request reaches Grafana; an absent grant proceeds under host-side admission.
 
-## Grafana authentication
+## Required permissions and least-privilege token scopes
 
-`eshu-collector-grafana` authenticates to Grafana with **Bearer token authentication only** (`Authorization: Bearer <token>`). Basic auth, inline credentials in `base_url`, and unauthenticated requests are not supported; an empty token fails source construction before any request is sent.
+`eshu-collector-grafana` authenticates to Grafana with **Bearer token authentication only** (`Authorization: Bearer <token>`). Basic auth, inline credentials in `base_url`, and unauthenticated requests are rejected before any HTTP call; an empty token fails source construction.
 
-Create a **Grafana Service Account** and generate a Service Account token (`glsa_...`):
+Create a dedicated **Grafana Service Account** and generate a Service Account token (`glsa_...`) with read-only access:
 
-- **Minimum role:** `Viewer` (read-only).
-- **Read-only endpoints accessed:**
+- **Minimum built-in role:** `Viewer` (read-only). No `Editor`, `Admin`, or write scopes are needed — the collector issues only `GET` requests with no request body and never mutates Grafana.
+- **Fine-grained RBAC scopes (when restricted beyond `Viewer`):** If your Grafana deployment restricts `/api/datasources` or `/api/v1/provisioning/*` beyond the built-in `Viewer` role, grant read-only RBAC permissions for dashboards, folders, datasources, and alerting provisioning.
+- **Read-only GET endpoints accessed:**
   - `GET /api/search` (folders and dashboards)
   - `GET /api/datasources` (datasources)
   - `GET /api/dashboards/uid/{uid}` (dashboard detail and panel queries)
   - `GET /api/folders/{uid}` (folder metadata when omitted from search)
   - `GET /api/v1/provisioning/alert-rules` (alert rules)
   - `GET /api/v1/provisioning/contact-points` (notification contact points)
-  - `GET /api/v1/provisioning/policies` (notification routing policies)
+  - `GET /api/v1/provisioning/policies` (notification routing policies; called only when contact points exist)
   - `GET /api/alertmanager/grafana/api/v2/alerts` (active alerts)
-- **RBAC and partial-permission behavior:** If your Grafana deployment restricts `/api/datasources` or `/api/v1/provisioning/*` beyond the built-in `Viewer` role, grant read-only RBAC permissions for datasources and alerting provisioning. An HTTP `403` on an individual endpoint emits an `observability.coverage_warning` (`permission_hidden`) and returns a `partial` result so readable endpoints still emit facts. An HTTP `401` fails the claim terminally as `auth_denied`.
+- **Partial-permission and auth-failure behavior:** An HTTP `403` on an individual endpoint emits an `observability.coverage_warning` (`permission_hidden`) and returns a `partial` result so readable endpoints still emit facts. An HTTP `401` fails the claim terminally as `auth_denied` with zero facts.
 - **Environment variables (`cmd/collector`):**
   - The variable named by `config.targets[].token_env` (for example `GRAFANA_TOKEN`): supplies the Bearer token. Secrets travel only by env var name, never inline in config.
-  - `ESHU_GRAFANA_COLLECTOR_INSTANCE_ID` (optional): binds the process to one collector instance ID (claims for another instance fail terminally). When unset, the handler falls back to `claim.instance_id`.
+  - `ESHU_GRAFANA_COLLECTOR_INSTANCE_ID` (optional): binds the process to one collector instance ID (claims for another instance fail terminally). When unset, `Handler` falls back to `claim.instance_id`.
 
 Full field tables live in [the configuration reference](docs/reference/configuration.md) and wiring details in [the usage guide](docs/guides/usage.md).
 
@@ -85,6 +86,7 @@ Full field tables live in [the configuration reference](docs/reference/configura
 
 | Topic | Document |
 | --- | --- |
+| Central Eshu documentation | [docs.geteshu.com](https://docs.geteshu.com/) · [eshu-hq/eshu docs](https://github.com/eshu-hq/eshu/blob/main/docs/public/index.md) |
 | Architecture, data flow, and boundaries | [docs/architecture/README.md](docs/architecture/README.md) |
 | Host wiring, auth setup, and test seams | [docs/guides/usage.md](docs/guides/usage.md) |
 | Activation config, env vars, and Go API fields | [docs/reference/configuration.md](docs/reference/configuration.md) |
@@ -95,6 +97,7 @@ Package comments in [`doc.go`](doc.go), [`grafana/doc.go`](grafana/doc.go), and 
 
 ## Related repositories
 
+- [Eshu documentation](https://docs.geteshu.com/): central guides, architecture, and reference for the full Eshu platform.
 - [eshu](https://github.com/eshu-hq/eshu): core platform and extension host owning admission, storage, and claims.
 - [eshu-sdk](https://github.com/eshu-hq/eshu-sdk): collector protocol and fact-schema modules pinned in [the facts reference](docs/reference/facts.md).
 - [eshu-deploy](https://github.com/eshu-hq/eshu-deploy): deployment manifests for Eshu components. Releases publish the container image to GHCR.
