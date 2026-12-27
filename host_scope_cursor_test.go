@@ -41,7 +41,7 @@ func hostCursorCases() map[string]struct {
 		"not object":    {value: "just-a-string", wantReason: scopecursor.InvalidReasonNotObject},
 		"unknown field": {value: map[string]any{"bogus": true}, wantReason: scopecursor.InvalidReasonDecodeFailed},
 		"oversized": {
-			value:      map[string]any{"cursor_value": strings.Repeat("x", 1<<20)},
+			value:      map[string]any{"cursor_value": strings.Repeat("x", 64<<10)},
 			wantReason: scopecursor.InvalidReasonBoundsExceeded,
 		},
 		"bad timestamp": {
@@ -80,9 +80,9 @@ func handleJSON(t *testing.T, config map[string]any, stderr *bytes.Buffer) []byt
 }
 
 // TestHandleToleratesHostScopeCursorWithByteIdenticalOutput is the Release T
-// golden diff: any host_scope_cursor value, valid or not, yields a
-// non-terminal result byte-identical to the no-cursor request, and the output
-// never carries a top-level "cursor" field.
+// golden diff: any host_scope_cursor value within the 1 MiB stdin request cap,
+// valid or not, yields a non-terminal result byte-identical to the no-cursor
+// request, and the output never carries a top-level "cursor" field.
 func TestHandleToleratesHostScopeCursorWithByteIdenticalOutput(t *testing.T) {
 	t.Parallel()
 

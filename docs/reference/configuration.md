@@ -24,7 +24,7 @@ When embedding the `grafana` package directly in Go, no environment variables ar
 
 ### `host_scope_cursor` (tolerated, ignored)
 
-The host may inject `config.host_scope_cursor` (eshu-hq/eshu#13386). This collector is tolerance-only: it strips the key before strict config decoding, ignores its value, collects in full, and emits no `cursor` field. A malformed or oversized value never fails the claim; it only writes one bounded `scope_cursor` / `ignored_invalid` line to stderr.
+The host may inject `config.host_scope_cursor` (eshu-hq/eshu#13386). This collector is tolerance-only: it strips the key before strict config decoding, ignores its value, collects in full, and emits no `cursor` field. Any malformed or wire-oversized cursor value within the 1 MiB stdin request cap (`MaxRequestBytes`, enforced by `ParseRequest` before cursor stripping) never fails the claim; it only writes one bounded `scope_cursor` / `ignored_invalid` line to stderr.
 
 ### `targets[]` fields
 
