@@ -81,7 +81,7 @@ func runClaim(
 	if err != nil {
 		return err
 	}
-	handler := collector.Handler{Getenv: getenv, Now: now}
+	handler := collector.Handler{Getenv: getenv, Now: now, Stderr: stderr}
 	result := handler.Handle(ctx, request)
 	encoded, err := json.Marshal(result)
 	if err != nil {
