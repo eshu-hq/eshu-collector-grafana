@@ -263,3 +263,60 @@ func TestRunClaimRejectsUnexpectedArguments(t *testing.T) {
 		t.Fatalf("runClaim(extra arg) error = %v, want the argument rejection", err)
 	}
 }
+
+// TestRunClaimToleratesHostScopeCursorWithByteIdenticalStdout is the Release T
+// binary-edge golden diff: a valid, malformed, or oversized host_scope_cursor
+// in Request.Config never fails the command, and stdout is byte-identical to
+// the same request without it, with no top-level "cursor" field.
+func TestRunClaimToleratesHostScopeCursorWithByteIdenticalStdout(t *testing.T) {
+	t.Parallel()
+
+	server := stubGrafana(t)
+	run := func(t *testing.T, cursor any, withCursor bool) []byte {
+		t.Helper()
+		base := smokeRequest(t, server.URL, smokeGrant())
+		if withCursor {
+			var request map[string]any
+			if err := json.Unmarshal(base, &request); err != nil {
+				t.Fatalf("decode request: %v", err)
+			}
+			request["config"].(map[string]any)["host_scope_cursor"] = cursor
+			var err error
+			if base, err = json.Marshal(request); err != nil {
+				t.Fatalf("encode request: %v", err)
+			}
+		}
+		var stdout, stderr bytes.Buffer
+		if err := runClaim(context.Background(), nil, bytes.NewReader(base), &stdout, &stderr, testGetenv, fixedNow); err != nil {
+			t.Fatalf("runClaim() error = %v, stderr = %s", err, stderr.String())
+		}
+		return stdout.Bytes()
+	}
+	baseline := run(t, nil, false)
+	var decoded sdk.Result
+	if err := json.Unmarshal(baseline, &decoded); err != nil {
+		t.Fatalf("decode baseline: %v", err)
+	}
+	if decoded.State == sdk.ResultTerminal || len(decoded.Facts) == 0 {
+		t.Fatalf("baseline state = %q facts = %d, want a collected result", decoded.State, len(decoded.Facts))
+	}
+	cases := map[string]any{
+		"valid": map[string]any{
+			"cursor_value": "opaque", "etag": "e1", "serial": "7",
+			"watermark_at": "2026-11-01T11:00:00Z",
+			"metadata":     map[string]any{"config_fingerprint": "abc"},
+			"cas_version":  3, "updated_at": "2026-11-01T11:30:00Z",
+		},
+		"malformed": "not-an-object",
+		"oversized": map[string]any{"cursor_value": strings.Repeat("x", 64<<10)},
+	}
+	for name, cursor := range cases {
+		got := run(t, cursor, true)
+		if !bytes.Equal(got, baseline) {
+			t.Fatalf("%s: stdout differs from the no-cursor baseline", name)
+		}
+		if bytes.Contains(got, []byte(`"cursor"`)) {
+			t.Fatalf(`%s: stdout carries a "cursor" field, want none`, name)
+		}
+	}
+}

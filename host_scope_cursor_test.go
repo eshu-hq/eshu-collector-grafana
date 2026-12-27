@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 eshu-hq
+
+package collector
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	sdk "github.com/eshu-hq/eshu-sdk/collector"
+
+	"github.com/eshu-hq/eshu-collector-grafana/grafana"
+	"github.com/eshu-hq/eshu-collector-grafana/internal/scopecursor"
+)
+
+// hostCursorCases are the host_scope_cursor values the host may inject. The
+// collector is tolerance-only (eshu-hq/eshu#13386): every one of them must
+// leave the result byte-identical to a request with no cursor at all.
+func hostCursorCases() map[string]struct {
+	value      any
+	wantReason string
+} {
+	return map[string]struct {
+		value      any
+		wantReason string
+	}{
+		"valid": {value: map[string]any{
+			"cursor_value": "opaque-cursor",
+			"etag":         "etag-1",
+			"serial":       "42",
+			"watermark_at": "2026-11-01T11:00:00Z",
+			"metadata":     map[string]any{"config_fingerprint": "abc", "digest_version": "1"},
+			"cas_version":  float64(3),
+			"updated_at":   "2026-11-01T11:30:00Z",
+		}},
+		"null":          {value: nil},
+		"not object":    {value: "just-a-string", wantReason: scopecursor.InvalidReasonNotObject},
+		"unknown field": {value: map[string]any{"bogus": true}, wantReason: scopecursor.InvalidReasonDecodeFailed},
+		"oversized": {
+			value:      map[string]any{"cursor_value": strings.Repeat("x", 1<<20)},
+			wantReason: scopecursor.InvalidReasonBoundsExceeded,
+		},
+		"bad timestamp": {
+			value:      map[string]any{"watermark_at": "not-a-time"},
+			wantReason: scopecursor.InvalidReasonInvalidTime,
+		},
+	}
+}
+
+// handleJSON runs one claim and returns the exact bytes the command would
+// write to stdout for the result.
+func handleJSON(t *testing.T, config map[string]any, stderr *bytes.Buffer) []byte {
+	t.Helper()
+	handler := Handler{
+		Getenv: testEnv,
+		Now:    func() time.Time { return time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC) },
+		NewClient: func(grafana.TargetConfig) (grafana.EvidenceClient, error) {
+			return stubEvidenceClient{result: stubSnapshot()}, nil
+		},
+	}
+	if stderr != nil {
+		handler.Stderr = stderr
+	}
+	result := handler.Handle(context.Background(), Request{
+		ProtocolVersion: sdk.ProtocolVersionV1Alpha1,
+		Claim:           testClaim(),
+		Contract:        Contract(),
+		Config:          config,
+		Grant:           testGrant(),
+	})
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		t.Fatalf("json.Marshal(result) error = %v", err)
+	}
+	return encoded
+}
+
+// TestHandleToleratesHostScopeCursorWithByteIdenticalOutput is the Release T
+// golden diff: any host_scope_cursor value, valid or not, yields a
+// non-terminal result byte-identical to the no-cursor request, and the output
+// never carries a top-level "cursor" field.
+func TestHandleToleratesHostScopeCursorWithByteIdenticalOutput(t *testing.T) {
+	t.Parallel()
+
+	baseline := handleJSON(t, testConfig(), nil)
+	var decoded sdk.Result
+	if err := json.Unmarshal(baseline, &decoded); err != nil {
+		t.Fatalf("decode baseline: %v", err)
+	}
+	if decoded.State == sdk.ResultTerminal || len(decoded.Facts) == 0 {
+		t.Fatalf("baseline state = %q facts = %d, want a collected result", decoded.State, len(decoded.Facts))
+	}
+	for name, tc := range hostCursorCases() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			config := testConfig()
+			config["host_scope_cursor"] = tc.value
+			var stderr bytes.Buffer
+			got := handleJSON(t, config, &stderr)
+			if !bytes.Equal(got, baseline) {
+				t.Fatalf("output differs from the no-cursor baseline:\n got: %s\nwant: %s", got, baseline)
+			}
+			var top map[string]json.RawMessage
+			if err := json.Unmarshal(got, &top); err != nil {
+				t.Fatalf("decode output: %v", err)
+			}
+			if _, present := top["cursor"]; present {
+				t.Fatal(`output carries a top-level "cursor" field, want none`)
+			}
+			if tc.wantReason == "" {
+				if stderr.Len() != 0 {
+					t.Fatalf("stderr = %q, want no diagnostic for a usable or absent cursor", stderr.String())
+				}
+				return
+			}
+			line := strings.TrimSpace(stderr.String())
+			if strings.Count(line, "\n") != 0 || line == "" {
+				t.Fatalf("stderr = %q, want exactly one diagnostic line", stderr.String())
+			}
+			var record map[string]string
+			if err := json.Unmarshal([]byte(line), &record); err != nil {
+				t.Fatalf("stderr line %q is not JSON: %v", line, err)
+			}
+			if record["event"] != "scope_cursor" || record["cursor_decision"] != "ignored_invalid" || record["reason"] != tc.wantReason {
+				t.Fatalf("stderr record = %v, want ignored_invalid/%s", record, tc.wantReason)
+			}
+			if len(line) > 256 || strings.Contains(line, "xxxx") {
+				t.Fatalf("stderr line is not bounded or echoes cursor bytes (len %d)", len(line))
+			}
+		})
+	}
+}
+
+// TestParseSettingsStripsHostScopeCursor proves the key is removed before
+// strict decoding, without mutating the caller's config, so the unknown-key
+// fail-closed rule still applies to every other key.
+func TestParseSettingsStripsHostScopeCursor(t *testing.T) {
+	t.Parallel()
+
+	config := testConfig()
+	config["host_scope_cursor"] = map[string]any{"cursor_value": "v"}
+	settings, err := ParseSettings(config, "grafana:prod", testEnv)
+	if err != nil {
+		t.Fatalf("ParseSettings(with host_scope_cursor) error = %v, want nil", err)
+	}
+	if len(settings.Targets) != 1 {
+		t.Fatalf("targets = %d, want 1", len(settings.Targets))
+	}
+	if _, ok := config["host_scope_cursor"]; !ok {
+		t.Fatal("ParseSettings mutated the caller's config")
+	}
+	config["bogus_key"] = true
+	if _, err := ParseSettings(config, "grafana:prod", testEnv); err == nil {
+		t.Fatal("ParseSettings(cursor + unknown key) error = nil, want the unknown key to still fail")
+	}
+}

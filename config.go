@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/eshu-hq/eshu-collector-grafana/grafana"
+	"github.com/eshu-hq/eshu-collector-grafana/internal/scopecursor"
 )
 
 // activationTargetJSON is the operator shape for one Grafana target.
@@ -42,7 +43,25 @@ type Settings struct {
 // exception: every activation carries them (the host addresses the claim
 // by scope), so they are accepted and the per-target claim-scope check
 // below stays the gate.
+//
+// The host may inject a "host_scope_cursor" key (eshu-hq/eshu#13386). This
+// collector is tolerance-only: it strips the key before strict decoding and
+// ignores its value, so a valid, malformed, or oversized cursor never changes
+// the result and never fails the claim.
 func ParseSettings(raw map[string]any, claimScopeID string, getenv func(string) string) (Settings, error) {
+	settings, _, err := parseSettings(raw, claimScopeID, getenv)
+	return settings, err
+}
+
+// parseSettings is ParseSettings plus the closed invalid-reason token from
+// stripping host_scope_cursor ("" when the key was absent or well formed).
+func parseSettings(raw map[string]any, claimScopeID string, getenv func(string) string) (Settings, string, error) {
+	_, _, raw, invalidReason := scopecursor.ExtractFromConfig(raw)
+	settings, err := decodeSettings(raw, claimScopeID, getenv)
+	return settings, invalidReason, err
+}
+
+func decodeSettings(raw map[string]any, claimScopeID string, getenv func(string) string) (Settings, error) {
 	var decoded struct {
 		Provider string                 `json:"provider"`
 		ScopeID  string                 `json:"scope_id"`

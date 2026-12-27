@@ -6,6 +6,7 @@ package collector
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 
 	"github.com/eshu-hq/eshu-collector-grafana/grafana"
 	"github.com/eshu-hq/eshu-collector-grafana/grant"
+	"github.com/eshu-hq/eshu-collector-grafana/internal/scopecursor"
 )
 
 // FailureGrantDenied marks a claim terminal-failed for lack of a usable
@@ -40,6 +42,9 @@ type Handler struct {
 	Now func() time.Time
 	// NewClient builds the evidence client; nil selects the HTTP client.
 	NewClient grafana.ClientFactory
+	// Stderr receives one bounded structured diagnostic line when the host
+	// injects an unusable host_scope_cursor; nil disables the line.
+	Stderr io.Writer
 }
 
 func (h Handler) now() time.Time {
@@ -80,7 +85,11 @@ func (h Handler) Handle(ctx context.Context, request Request) sdk.Result {
 	if claim.CollectorKind != "" && claim.CollectorKind != CollectorKind {
 		return h.terminalResult(claim, started, grafana.FailureTerminal)
 	}
-	settings, err := ParseSettings(request.Config, claim.Scope.ID, h.getenv)
+	settings, invalidCursor, err := parseSettings(request.Config, claim.Scope.ID, h.getenv)
+	if invalidCursor != "" {
+		// Tolerance only: the cursor is ignored and collection stays full.
+		scopecursor.LogDecision(h.Stderr, scopecursor.DecisionIgnoredInvalid, invalidCursor)
+	}
 	if err != nil {
 		// A claim naming a scope the config no longer carries is likely
 		// stale — the host has not caught up — so it releases the claim
