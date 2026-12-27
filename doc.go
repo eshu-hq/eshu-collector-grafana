@@ -13,11 +13,18 @@
 //
 // The host may inject durable cursor state as config.host_scope_cursor
 // (eshu-hq/eshu#13386). Handler.HandleWithCursor compares the content digest
-// of a clean collection with that cursor and, when the digest, config
+// of a clean collection (including complete scans carrying only informational
+// stale or manual_provider_resource warnings, which are covered by
+// contentFreshnessHint) with that cursor and, when the digest, config
 // fingerprint, digest version, and 24-hour age cap all agree, returns an
-// unchanged result with zero facts; it holds the cursor on any partial,
-// truncated, or warning-bearing collection and emits none on retryable or
-// terminal results.
+// unchanged result with zero facts. On any committed partial, truncated, or
+// degraded collection (API/coverage-loss warnings, partial or failure
+// statuses, unrecognized or unrepresented warnings, or no usable digest), it
+// advances the cursor to CursorUnconfirmedSentinel ("grafana-unconfirmed") so
+// a later clean recovery cannot falsely match an older digest and return
+// unchanged. Retryable and terminal results never emit a cursor, logging
+// ignored_invalid on stderr only when an injected host_scope_cursor was
+// malformed.
 //
 // The claim-driven source lives in the grafana package and the grant edge
 // in the grant package; this package adapts the host wire to those two

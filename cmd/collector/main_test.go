@@ -364,3 +364,130 @@ func TestRunClaimToleratesMalformedHostCursor(t *testing.T) {
 		}
 	}
 }
+
+// TestRunClaimStaleAfterUnchangedAndDegradedRecoveryThroughTheWire proves
+// end-to-end through the real HTTPClient and stdio wire that:
+//  1. A complete scan with stale_after emitting WarningStale advances on claim 1
+//     and short-circuits to ResultUnchanged on claim 2.
+//  2. A degraded partial scan (dashboard detail 403) advances the cursor to
+//     grafana-unconfirmed so claim 4 (clean recovery) emits in full rather than
+//     stranding the graph on degraded evidence.
+func TestRunClaimStaleAfterUnchangedAndDegradedRecoveryThroughTheWire(t *testing.T) {
+	t.Parallel()
+
+	degraded := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/search":
+			_, _ = w.Write([]byte(`[{"id":1,"uid":"dash-1","title":"Smoke","type":"dash-db","url":"/d/dash-1"}]`))
+		case "/api/dashboards/uid/dash-1":
+			if degraded {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"message":"forbidden"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"meta":{"updated":"2026-05-16T11:00:00Z"},"dashboard":{"uid":"dash-1","title":"Smoke","panels":[]}}`))
+		case "/api/datasources":
+			_, _ = w.Write([]byte(`[{"id":1,"uid":"ds-1","name":"Prom","type":"prometheus","url":"http://prom:9090"}]`))
+		case "/api/v1/provisioning/alert-rules":
+			_, _ = w.Write([]byte(`[{"uid":"rule-1","title":"High errors","ruleGroup":"smoke","folderUID":"general","condition":"A","updated":"2026-05-16T11:00:00Z"}]`))
+		case "/api/v1/provisioning/contact-points":
+			_, _ = w.Write([]byte(`[{"uid":"cp-1","name":"default-slack","type":"slack","settings":{"recipient":"#ops"}}]`))
+		case "/api/v1/provisioning/policies":
+			_, _ = w.Write([]byte(`{"receiver":"default-slack"}`))
+		case "/api/alertmanager/grafana/api/v2/alerts":
+			_, _ = w.Write([]byte(`[]`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	runWithStaleAfter := func(cursor any, now time.Time) (scopecursor.WireResult, string) {
+		var request map[string]any
+		if err := json.Unmarshal(smokeRequest(t, server.URL, smokeGrant()), &request); err != nil {
+			t.Fatalf("decode request: %v", err)
+		}
+		cfg := request["config"].(map[string]any)
+		cfg["targets"].([]any)[0].(map[string]any)["stale_after"] = "24h"
+		if cursor != nil {
+			cfg["host_scope_cursor"] = cursor
+		}
+		raw, err := json.Marshal(request)
+		if err != nil {
+			t.Fatalf("encode request: %v", err)
+		}
+		var stdout, stderr bytes.Buffer
+		if err := runClaim(context.Background(), nil, bytes.NewReader(raw), &stdout, &stderr, testGetenv, func() time.Time { return now }); err != nil {
+			t.Fatalf("runClaim() error = %v, stderr = %s", err, stderr.String())
+		}
+		var wire scopecursor.WireResult
+		decoder := json.NewDecoder(&stdout)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&wire); err != nil {
+			t.Fatalf("decode wire result: %v", err)
+		}
+		return wire, stderr.String()
+	}
+
+	toHostCursor := func(u *scopecursor.Update, cas int, at time.Time) map[string]any {
+		hc := map[string]any{
+			"cursor_value": u.CursorValue,
+			"cas_version":  cas,
+			"updated_at":   at.Format(time.RFC3339),
+		}
+		if len(u.Metadata) > 0 {
+			meta := map[string]any{}
+			for k, v := range u.Metadata {
+				meta[k] = v
+			}
+			hc["metadata"] = meta
+		}
+		return hc
+	}
+
+	// Claim 1: complete scan with stale_after emits WarningStale and advances cursor.
+	first, _ := runWithStaleAfter(nil, fixedNow())
+	if first.State != sdk.ResultComplete || first.Cursor == nil || first.Cursor.CursorValue != first.Generation.FreshnessHint {
+		t.Fatalf("claim1 state=%q cursor=%+v, want complete digest advance", first.State, first.Cursor)
+	}
+	hasStaleWarning := false
+	for _, f := range first.Facts {
+		if f.Kind == "observability.coverage_warning" && f.Payload["warning_kind"] == "stale" {
+			hasStaleWarning = true
+		}
+	}
+	if !hasStaleWarning {
+		t.Fatal("claim1 emitted no stale coverage_warning fact")
+	}
+
+	// Claim 2: identical stale state returns ResultUnchanged with zero facts.
+	second, _ := runWithStaleAfter(toHostCursor(first.Cursor, 1, fixedNow()), fixedNow().Add(time.Hour))
+	if second.State != sdk.ResultUnchanged || len(second.Facts) != 0 {
+		t.Fatalf("claim2 state=%q facts=%d, want unchanged with zero facts", second.State, len(second.Facts))
+	}
+
+	// Claim 3: degraded partial scan emits grafana-unconfirmed sentinel.
+	degraded = true
+	third, stderr3 := runWithStaleAfter(toHostCursor(second.Cursor, 2, fixedNow().Add(time.Hour)), fixedNow().Add(2*time.Hour))
+	if third.State != sdk.ResultPartial || len(third.Facts) == 0 {
+		t.Fatalf("claim3 state=%q facts=%d, want partial with facts", third.State, len(third.Facts))
+	}
+	if third.Cursor == nil || third.Cursor.Hold || third.Cursor.CursorValue != collector.CursorUnconfirmedSentinel || len(third.Cursor.Metadata) != 0 {
+		t.Fatalf("claim3 cursor = %+v, want grafana-unconfirmed sentinel", third.Cursor)
+	}
+	if !strings.Contains(stderr3, `"cursor_decision":"advanced"`) || !strings.Contains(stderr3, `"reason":"unconfirmed"`) {
+		t.Fatalf("claim3 stderr = %q, want advanced/unconfirmed", stderr3)
+	}
+
+	// Claim 4: Grafana recovers to identical clean state; must emit full ResultComplete, not ResultUnchanged.
+	degraded = false
+	fourth, stderr4 := runWithStaleAfter(toHostCursor(third.Cursor, 3, fixedNow().Add(2*time.Hour)), fixedNow().Add(3*time.Hour))
+	if fourth.State != sdk.ResultComplete || len(fourth.Facts) == 0 {
+		t.Fatalf("claim4 state=%q facts=%d, want full complete recovery", fourth.State, len(fourth.Facts))
+	}
+	if !strings.Contains(stderr4, `"cursor_decision":"miss"`) || !strings.Contains(stderr4, `"reason":"unconfirmed"`) {
+		t.Fatalf("claim4 stderr = %q, want miss/unconfirmed", stderr4)
+	}
+}

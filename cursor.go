@@ -20,6 +20,12 @@ const (
 	// CursorBackstopMaxAge is the age cap: a cursor whose last full emit is
 	// at least this old forces a full collection even when nothing changed.
 	CursorBackstopMaxAge = 24 * time.Hour
+	// CursorUnconfirmedSentinel is the cursor_value emitted on any committed
+	// partial or degraded collection. Advancing to this sentinel overwrites
+	// any prior clean digest in collector_scope_cursors so a later clean
+	// recovery cannot match the older digest and return unchanged while the
+	// graph is stranded on degraded evidence.
+	CursorUnconfirmedSentinel = "grafana-unconfirmed"
 )
 
 // Closed reason tokens carried on scope_cursor stderr diagnostics.
@@ -27,6 +33,7 @@ const (
 	cursorReasonGuardMismatch  = "guard_mismatch"
 	cursorReasonAgeCap         = "age_cap"
 	cursorReasonContentChanged = "content_changed"
+	cursorReasonUnconfirmed    = "unconfirmed"
 )
 
 // hostCursor is the host-injected cursor state for one claim, extracted from
@@ -46,12 +53,13 @@ type cursorDecision struct {
 }
 
 // finishCursor turns a successfully collected result into the wire result and
-// cursor update. A degraded collection (partial, truncated, any coverage
-// warning, or no digest) always holds the cursor so a bounded read can never
-// mark the scope unchanged. A clean collection whose digest equals the cursor
-// under matching guards and inside the age cap collapses to an unchanged
-// result with zero facts; every other clean collection emits in full and
-// advances the cursor.
+// cursor update. A degraded collection (partial, truncated, any degrading
+// coverage warning, or no usable digest) always advances the cursor to
+// CursorUnconfirmedSentinel so it overwrites any earlier clean digest in the
+// host cursor store without allowing a subsequent claim to match unchanged.
+// Complete scans carrying only informational domain warnings (stale,
+// manual_provider_resource) are covered by contentFreshnessHint and remain
+// eligible to advance and short-circuit to unchanged when nothing changed.
 func (h Handler) finishCursor(
 	collected sdk.Result,
 	host hostCursor,
@@ -60,13 +68,13 @@ func (h Handler) finishCursor(
 	switch collected.State {
 	case sdk.ResultComplete:
 	case sdk.ResultPartial:
-		return h.holdCursor(collected)
+		return h.unconfirmedCursor(collected, host)
 	default:
 		return collected, nil
 	}
 	hint := collected.Generation.FreshnessHint
-	if hint == "" || configFingerprint == "" || degraded(collected) {
-		return h.holdCursor(collected)
+	if hint == "" || hint == CursorUnconfirmedSentinel || configFingerprint == "" || degraded(collected) {
+		return h.unconfirmedCursor(collected, host)
 	}
 	now := h.now()
 	decision := classifyCursor(host, configFingerprint, now, hint)
@@ -84,9 +92,20 @@ func (h Handler) finishCursor(
 	}
 }
 
-func (h Handler) holdCursor(collected sdk.Result) (sdk.Result, *scopecursor.Update) {
-	scopecursor.LogDecision(h.Stderr, scopecursor.DecisionHeld, "")
-	return collected, scopecursor.Hold()
+// unconfirmedCursor emits an explicit sentinel advance for any committed
+// partial or degraded result. It never copies a stale clean digest into
+// generation.freshness_hint and clears the hint if it matches the stored host
+// cursor or the sentinel itself.
+func (h Handler) unconfirmedCursor(collected sdk.Result, host hostCursor) (sdk.Result, *scopecursor.Update) {
+	if collected.Generation.FreshnessHint == CursorUnconfirmedSentinel ||
+		(host.found && host.state.CursorValue != "" && collected.Generation.FreshnessHint == host.state.CursorValue) {
+		collected.Generation.FreshnessHint = ""
+	}
+	h.logCursor(host, cursorDecision{
+		decision: scopecursor.DecisionAdvanced,
+		reason:   cursorReasonUnconfirmed,
+	})
+	return collected, &scopecursor.Update{CursorValue: CursorUnconfirmedSentinel}
 }
 
 // logCursor emits one bounded diagnostic per claim. An unusable host cursor was
@@ -99,11 +118,14 @@ func (h Handler) logCursor(host hostCursor, decision cursorDecision) {
 	scopecursor.LogDecision(h.Stderr, decision.decision, decision.reason)
 }
 
-// classifyCursor compares the fresh digest with the host cursor.
+// classifyCursor compares the fresh digest with the host cursor. A stored
+// unconfirmed sentinel always misses even if metadata guards were populated.
 func classifyCursor(host hostCursor, configFingerprint string, now time.Time, hint string) cursorDecision {
 	switch {
 	case !host.found:
 		return cursorDecision{decision: scopecursor.DecisionMiss}
+	case host.state.CursorValue == CursorUnconfirmedSentinel:
+		return cursorDecision{decision: scopecursor.DecisionMiss, reason: cursorReasonUnconfirmed}
 	case !scopecursor.GuardMatch(host.state, configFingerprint, CursorDigestVersion):
 		return cursorDecision{decision: scopecursor.DecisionMiss, reason: cursorReasonGuardMismatch}
 	case scopecursor.BackstopDue(host.state, now, CursorBackstopMaxAge):
@@ -115,19 +137,55 @@ func classifyCursor(host hostCursor, configFingerprint string, now time.Time, hi
 	}
 }
 
-// degraded reports whether a complete-state result still carries partial or
-// warning evidence: a coverage_warning fact (permission-hidden, rate-limited,
-// unsupported, or partial classes) or a partial/warning status.
-func degraded(result sdk.Result) bool {
-	for _, fact := range result.Facts {
-		if fact.Kind == grafana.KindCoverageWarning {
-			return true
-		}
+// isInformationalWarningFact reports whether a coverage_warning fact carries
+// one of the two domain-only informational warning kinds covered by
+// contentFreshnessHint. Any missing, non-string, or unrecognized warning_kind
+// fails closed as false (degraded).
+func isInformationalWarningFact(fact sdk.Fact) bool {
+	kind, ok := fact.Payload["warning_kind"].(string)
+	if !ok {
+		return false
 	}
-	for _, status := range result.Statuses {
-		if status.Partial || status.WarningCount > 0 || status.Class == sdk.StatusWarning {
+	switch kind {
+	case grafana.WarningStale, grafana.WarningManualProviderResource:
+		return true
+	default:
+		return false
+	}
+}
+
+// degraded reports whether a complete-state result carries collection
+// degradation evidence: any coverage_warning fact other than informational
+// domain-only warnings (stale, manual_provider_resource), any partial or
+// failure status, or any warning status/count not strictly accounted for by
+// those informational warning facts.
+func degraded(result sdk.Result) bool {
+	infoWarnings := 0
+	for _, fact := range result.Facts {
+		if fact.Kind != grafana.KindCoverageWarning {
+			continue
+		}
+		if !isInformationalWarningFact(fact) {
 			return true
 		}
+		infoWarnings++
+	}
+	reportedWarnings := 0
+	hasWarningStatus := false
+	for _, status := range result.Statuses {
+		if status.Partial || status.Class == sdk.StatusFailure || status.WarningCount < 0 {
+			return true
+		}
+		if status.Class == sdk.StatusWarning {
+			hasWarningStatus = true
+		}
+		reportedWarnings += status.WarningCount
+	}
+	if reportedWarnings > 0 && reportedWarnings != infoWarnings {
+		return true
+	}
+	if hasWarningStatus && (infoWarnings == 0 || reportedWarnings != infoWarnings) {
+		return true
 	}
 	return false
 }

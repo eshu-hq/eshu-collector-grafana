@@ -42,8 +42,9 @@ type Handler struct {
 	Now func() time.Time
 	// NewClient builds the evidence client; nil selects the HTTP client.
 	NewClient grafana.ClientFactory
-	// Stderr receives one bounded structured diagnostic line when the host
-	// injects an unusable host_scope_cursor; nil disables the line.
+	// Stderr receives one bounded structured scope_cursor diagnostic line per
+	// cursor decision (or ignored_invalid when an injected host_scope_cursor
+	// is unusable); nil disables the line.
 	Stderr io.Writer
 }
 
@@ -86,11 +87,14 @@ func (h Handler) Handle(ctx context.Context, request Request) sdk.Result {
 
 // HandleWithCursor is Handle plus the optional host scope cursor update the
 // entrypoint writes beside the result (eshu-hq/eshu#13386). The update is nil
-// on every retryable or terminal result. On a clean collection it advances the
-// cursor to the content digest, or — when the digest, config fingerprint,
-// digest version, and 24-hour age cap all agree with the host cursor — the
-// result collapses to unchanged with zero facts. A partial, truncated, or
-// warning-bearing collection returns an explicit hold.
+// on every retryable or terminal result. On a clean collection (including
+// complete scans carrying only informational stale or manual_provider_resource
+// warnings) it advances the cursor to the content digest, or — when the digest,
+// config fingerprint, digest version, and 24-hour age cap all agree with the
+// host cursor — the result collapses to unchanged with zero facts. Any
+// committed partial, truncated, or degraded collection advances the cursor to
+// CursorUnconfirmedSentinel ("grafana-unconfirmed") so a later clean recovery
+// cannot match an older digest and return unchanged.
 func (h Handler) HandleWithCursor(ctx context.Context, request Request) (sdk.Result, *scopecursor.Update) {
 	started := h.now()
 	claim := request.Claim

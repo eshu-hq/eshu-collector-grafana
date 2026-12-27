@@ -135,7 +135,7 @@ func TestTokenRotationDoesNotInvalidateCursor(t *testing.T) {
 	}
 }
 
-func TestDegradedCollectionHoldsCursor(t *testing.T) {
+func TestDegradedCollectionAdvancesToUnconfirmedSentinel(t *testing.T) {
 	t.Parallel()
 
 	first := firstAdvance(t, stubSnapshot())
@@ -151,9 +151,39 @@ func TestDegradedCollectionHoldsCursor(t *testing.T) {
 			mutate:    func(s *grafana.CollectionResult) { s.Stats.Truncated = true },
 			wantState: sdk.ResultPartial,
 		},
-		"warning on a complete result": {
+		"permission_hidden on complete": {
 			mutate: func(s *grafana.CollectionResult) {
 				s.Warnings = []grafana.Warning{{ResourceClass: "dashboard", ResourceID: "dashboard-uid-9", Reason: grafana.WarningPermissionHidden}}
+			},
+			wantState: sdk.ResultComplete,
+		},
+		"rate_limited on complete": {
+			mutate: func(s *grafana.CollectionResult) {
+				s.Warnings = []grafana.Warning{{ResourceClass: "alert_rule", Reason: grafana.WarningRateLimited}}
+			},
+			wantState: sdk.ResultComplete,
+		},
+		"unsupported on complete": {
+			mutate: func(s *grafana.CollectionResult) {
+				s.Warnings = []grafana.Warning{{ResourceClass: "contact_point", Reason: grafana.WarningUnsupported}}
+			},
+			wantState: sdk.ResultComplete,
+		},
+		"partial warning on complete": {
+			mutate: func(s *grafana.CollectionResult) {
+				s.Warnings = []grafana.Warning{{ResourceClass: "dashboard", Reason: grafana.WarningPartial}}
+			},
+			wantState: sdk.ResultComplete,
+		},
+		"truncated warning on complete": {
+			mutate: func(s *grafana.CollectionResult) {
+				s.Warnings = []grafana.Warning{{ResourceClass: "dashboard", Reason: grafana.WarningTruncated}}
+			},
+			wantState: sdk.ResultComplete,
+		},
+		"unknown warning on complete": {
+			mutate: func(s *grafana.CollectionResult) {
+				s.Warnings = []grafana.Warning{{ResourceClass: "dashboard", Reason: "unrecognized_future_warning"}}
 			},
 			wantState: sdk.ResultComplete,
 		},
@@ -175,19 +205,23 @@ func TestDegradedCollectionHoldsCursor(t *testing.T) {
 				if len(run.result.Facts) == 0 {
 					t.Fatal("a degraded result must still emit its facts")
 				}
+				if run.result.Generation.FreshnessHint == first.result.Generation.FreshnessHint {
+					t.Fatalf("degraded freshness_hint %q copied prior clean digest", run.result.Generation.FreshnessHint)
+				}
 				if _, err := sdk.NewValidator(Contract()).ValidateResult(run.result); err != nil {
 					t.Fatalf("ValidateResult(degraded) error = %v, want nil", err)
 				}
-				if run.update == nil || !run.update.Hold || run.update.CursorValue != "" || len(run.update.Metadata) != 0 {
-					t.Fatalf("cursor = %+v, want exactly hold=true", run.update)
+				if run.update == nil || run.update.Hold || run.update.CursorValue != CursorUnconfirmedSentinel ||
+					run.update.ETag != "" || run.update.Serial != "" || run.update.WatermarkAt != "" || len(run.update.Metadata) != 0 {
+					t.Fatalf("cursor = %+v, want exact unconfirmed sentinel advance", run.update)
 				}
-				run.wantDecision(t, scopecursor.DecisionHeld, "")
+				run.wantDecision(t, scopecursor.DecisionAdvanced, cursorReasonUnconfirmed)
 				var top map[string]json.RawMessage
 				if err := json.Unmarshal(run.wire, &top); err != nil {
 					t.Fatalf("decode wire: %v", err)
 				}
-				if string(top["cursor"]) != `{"hold":true}` {
-					t.Fatalf(`wire cursor = %s, want {"hold":true}`, top["cursor"])
+				if string(top["cursor"]) != `{"cursor_value":"grafana-unconfirmed"}` {
+					t.Fatalf(`wire cursor = %s, want {"cursor_value":"grafana-unconfirmed"}`, top["cursor"])
 				}
 			})
 		}
@@ -200,9 +234,10 @@ func TestRetryableAndTerminalNeverEmitCursor(t *testing.T) {
 	first := firstAdvance(t, stubSnapshot())
 	config := hostCursorConfig(first.update, nil)
 	cases := map[string]struct {
-		client    grafana.EvidenceClient
-		config    map[string]any
-		wantState sdk.ResultState
+		client            grafana.EvidenceClient
+		config            map[string]any
+		wantState         sdk.ResultState
+		wantInvalidReason string
 	}{
 		"provider failure retryable": {
 			client:    stubEvidenceClient{err: errors.New("boom")},
@@ -227,6 +262,16 @@ func TestRetryableAndTerminalNeverEmitCursor(t *testing.T) {
 			}(),
 			wantState: sdk.ResultTerminal,
 		},
+		"provider failure with malformed cursor logs ignored_invalid only": {
+			client: stubEvidenceClient{err: errors.New("boom")},
+			config: func() map[string]any {
+				c := testConfig()
+				c["host_scope_cursor"] = "not-an-object"
+				return c
+			}(),
+			wantState:         sdk.ResultRetryable,
+			wantInvalidReason: scopecursor.InvalidReasonNotObject,
+		},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -244,6 +289,13 @@ func TestRetryableAndTerminalNeverEmitCursor(t *testing.T) {
 			}
 			if _, present := top["cursor"]; present {
 				t.Fatal(`wire result carries a "cursor" on a retryable/terminal result`)
+			}
+			if c.wantInvalidReason == "" {
+				if len(run.decisions) != 0 {
+					t.Fatalf("stderr decisions = %v, want none on %s with valid cursor", run.decisions, c.wantState)
+				}
+			} else {
+				run.wantDecision(t, scopecursor.DecisionIgnoredInvalid, c.wantInvalidReason)
 			}
 		})
 	}
@@ -305,21 +357,45 @@ func TestHandleDiscardsCursorAndMatchesHandleWithCursorResult(t *testing.T) {
 	}
 }
 
-// TestDegradedDetectsPartialAndWarningStatuses covers the status-based
-// degraded signal independently of coverage_warning facts.
+// TestDegradedDetectsPartialAndWarningStatuses covers status and warning-kind
+// degradation classification, allowing strictly informational warnings
+// (stale, manual_provider_resource) when accounted for without partial/failure.
 func TestDegradedDetectsPartialAndWarningStatuses(t *testing.T) {
 	t.Parallel()
 
+	warningFact := func(kind any) sdk.Fact {
+		if kind == nil {
+			return sdk.Fact{Kind: grafana.KindCoverageWarning}
+		}
+		return sdk.Fact{
+			Kind:    grafana.KindCoverageWarning,
+			Payload: map[string]any{"warning_kind": kind},
+		}
+	}
 	cases := map[string]struct {
 		result sdk.Result
 		want   bool
 	}{
-		"clean":           {result: sdk.Result{State: sdk.ResultComplete}, want: false},
-		"progress status": {result: sdk.Result{Statuses: []sdk.Status{{Class: sdk.StatusProgress}}}, want: false},
-		"partial status":  {result: sdk.Result{Statuses: []sdk.Status{{Class: sdk.StatusProgress, Partial: true}}}, want: true},
-		"warning count":   {result: sdk.Result{Statuses: []sdk.Status{{Class: sdk.StatusProgress, WarningCount: 2}}}, want: true},
-		"warning class":   {result: sdk.Result{Statuses: []sdk.Status{{Class: sdk.StatusWarning}}}, want: true},
-		"warning fact":    {result: sdk.Result{Facts: []sdk.Fact{{Kind: grafana.KindCoverageWarning}}}, want: true},
+		"clean":                  {result: sdk.Result{State: sdk.ResultComplete}, want: false},
+		"progress status":        {result: sdk.Result{Statuses: []sdk.Status{{Class: sdk.StatusProgress}}}, want: false},
+		"stale only":             {result: sdk.Result{Facts: []sdk.Fact{warningFact(grafana.WarningStale)}}, want: false},
+		"manual resource only":   {result: sdk.Result{Facts: []sdk.Fact{warningFact(grafana.WarningManualProviderResource)}}, want: false},
+		"info with matching cnt": {result: sdk.Result{Facts: []sdk.Fact{warningFact(grafana.WarningStale), warningFact(grafana.WarningManualProviderResource)}, Statuses: []sdk.Status{{Class: sdk.StatusProgress, WarningCount: 2}}}, want: false},
+		"info with warn status":  {result: sdk.Result{Facts: []sdk.Fact{warningFact(grafana.WarningStale)}, Statuses: []sdk.Status{{Class: sdk.StatusWarning, WarningCount: 1}}}, want: false},
+		"partial status":         {result: sdk.Result{Facts: []sdk.Fact{warningFact(grafana.WarningStale)}, Statuses: []sdk.Status{{Class: sdk.StatusProgress, Partial: true, WarningCount: 1}}}, want: true},
+		"failure status":         {result: sdk.Result{Facts: []sdk.Fact{warningFact(grafana.WarningStale)}, Statuses: []sdk.Status{{Class: sdk.StatusFailure}}}, want: true},
+		"negative warning count": {result: sdk.Result{Statuses: []sdk.Status{{Class: sdk.StatusProgress, WarningCount: -1}}}, want: true},
+		"unrepresented count":    {result: sdk.Result{Statuses: []sdk.Status{{Class: sdk.StatusProgress, WarningCount: 2}}}, want: true},
+		"count exceeds facts":    {result: sdk.Result{Facts: []sdk.Fact{warningFact(grafana.WarningStale)}, Statuses: []sdk.Status{{Class: sdk.StatusProgress, WarningCount: 2}}}, want: true},
+		"count below facts":      {result: sdk.Result{Facts: []sdk.Fact{warningFact(grafana.WarningStale), warningFact(grafana.WarningStale)}, Statuses: []sdk.Status{{Class: sdk.StatusProgress, WarningCount: 1}}}, want: true},
+		"warning status no fact": {result: sdk.Result{Statuses: []sdk.Status{{Class: sdk.StatusWarning}}}, want: true},
+		"warning status cnt 0":   {result: sdk.Result{Facts: []sdk.Fact{warningFact(grafana.WarningStale)}, Statuses: []sdk.Status{{Class: sdk.StatusWarning, WarningCount: 0}}}, want: true},
+		"missing warning_kind":   {result: sdk.Result{Facts: []sdk.Fact{warningFact(nil)}}, want: true},
+		"non-string kind":        {result: sdk.Result{Facts: []sdk.Fact{warningFact(42)}}, want: true},
+		"unknown warning_kind":   {result: sdk.Result{Facts: []sdk.Fact{warningFact("future_kind")}}, want: true},
+		"rate_limited fact":      {result: sdk.Result{Facts: []sdk.Fact{warningFact(grafana.WarningRateLimited)}}, want: true},
+		"truncated fact":         {result: sdk.Result{Facts: []sdk.Fact{warningFact(grafana.WarningTruncated)}}, want: true},
+		"mixed stale and rate":   {result: sdk.Result{Facts: []sdk.Fact{warningFact(grafana.WarningStale), warningFact(grafana.WarningRateLimited)}}, want: true},
 	}
 	for name, tc := range cases {
 		if got := degraded(tc.result); got != tc.want {
@@ -328,16 +404,25 @@ func TestDegradedDetectsPartialAndWarningStatuses(t *testing.T) {
 	}
 }
 
-// TestEmptyDigestHoldsCursor proves a complete result without a freshness
-// digest can never advance or short-circuit a cursor.
-func TestEmptyDigestHoldsCursor(t *testing.T) {
+// TestEmptyDigestAdvancesToUnconfirmedSentinel proves a complete result without
+// a usable freshness digest (or with the sentinel itself as hint) emits the
+// unconfirmed sentinel advance rather than holding or matching unchanged.
+func TestEmptyDigestAdvancesToUnconfirmedSentinel(t *testing.T) {
 	t.Parallel()
 
 	var stderr bytes.Buffer
 	handler := Handler{Stderr: &stderr}
 	result, update := handler.finishCursor(sdk.Result{State: sdk.ResultComplete}, hostCursor{}, "fingerprint")
-	if result.State != sdk.ResultComplete || update == nil || !update.Hold {
-		t.Fatalf("state=%q update=%+v, want complete with hold", result.State, update)
+	if result.State != sdk.ResultComplete || update == nil || update.Hold || update.CursorValue != CursorUnconfirmedSentinel {
+		t.Fatalf("state=%q update=%+v, want complete with unconfirmed sentinel", result.State, update)
+	}
+	result, update = handler.finishCursor(
+		sdk.Result{State: sdk.ResultComplete, Generation: sdk.Generation{FreshnessHint: CursorUnconfirmedSentinel}},
+		hostCursor{found: true, state: scopecursor.State{CursorValue: CursorUnconfirmedSentinel}},
+		"fingerprint",
+	)
+	if result.State != sdk.ResultComplete || result.Generation.FreshnessHint != "" || update == nil || update.CursorValue != CursorUnconfirmedSentinel {
+		t.Fatalf("sentinel hint state=%q hint=%q update=%+v, want cleared hint and unconfirmed sentinel", result.State, result.Generation.FreshnessHint, update)
 	}
 	result, update = handler.finishCursor(sdk.Result{State: sdk.ResultTerminal}, hostCursor{}, "fingerprint")
 	if update != nil || result.State != sdk.ResultTerminal {

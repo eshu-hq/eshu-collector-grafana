@@ -26,19 +26,24 @@ When embedding the `grafana` package directly in Go, no environment variables ar
 
 The host may inject `config.host_scope_cursor` (eshu-hq/eshu#13386) holding the cursor this collector stored on an earlier claim. Grafana's `/api/search` returns no per-dashboard `version`, so the cursor is a canonical content digest: `cursor_value` is the `generation.freshness_hint` (`grafana_observed_metadata:<sha256>`) computed over every emitted fact, excluding run-scoped generation IDs and wall-clock observation timestamps. The key is stripped before strict config decoding, so every other unknown key still fails closed. A malformed or wire-oversized cursor within the 1 MiB stdin request cap (`MaxRequestBytes`) never fails the claim: it is ignored, the claim collects in full and re-arms the cursor, and one bounded `scope_cursor` / `ignored_invalid` line goes to stderr.
 
-Cursor metadata carries only `config_fingerprint`, `digest_version` (`grafana-cursor-v1`), and `full_at`. `config_fingerprint` is the SHA-256 of the effective non-secret target config (collector instance, provider, scope, instance ID, sanitized base URL, limits, concurrency, `stale_after`, sorted `declared_uids`, `observed_only_hint`). It never covers the token or URL userinfo, query, or fragment, so token rotation does not force a full collection and no secret reaches cursor state.
+Cursor metadata on a clean advance carries only `config_fingerprint`, `digest_version` (`grafana-cursor-v1`), and `full_at`. `config_fingerprint` is the SHA-256 of the effective non-secret target config (collector instance, provider, scope, instance ID, sanitized base URL, limits, concurrency, `stale_after`, sorted `declared_uids`, `observed_only_hint`). It never covers the token or URL userinfo, query, or fragment, so token rotation does not force a full collection and no secret reaches cursor state.
+
+Informational domain-only warnings (`stale` from `stale_after` and `manual_provider_resource` from `observed_only_hint`) emitted during a complete, non-partial scan are covered by `contentFreshnessHint` and are **not** treated as collection degradation: targets with `stale_after` still advance and reach `unchanged` when nothing changes, while any change in stale or manual-resource warnings moves the digest and triggers a full emit. Every other warning kind (`permission_hidden`, `rate_limited`, `unsupported`, `partial`, `truncated`, or any missing/unrecognized `warning_kind`), any `partial` or `failure` status, or any status warning/count not strictly accounted for by those informational warning facts fails closed as degraded.
+
+On any committed `partial` result or degraded `complete` result (or missing/unusable digest), the collector does **not** emit `{"hold": true}`: because both `partial` and degraded `complete` commits overwrite `ingestion_scopes.active_generation_id`, holding the prior clean digest in `collector_scope_cursors` would let a subsequent clean recovery match the stale digest and return `unchanged`, stranding the graph on degraded evidence for up to 24h. Instead, the collector emits an explicit unconfirmed sentinel advance (`{"cursor_value": "grafana-unconfirmed"}` with `hold: false` and `etag`, `serial`, `watermark_at`, and `metadata` omitted) and never copies a stale clean digest into `generation.freshness_hint`. A stored `grafana-unconfirmed` cursor can never match a subsequent claim as `unchanged` (even if the next claim is also degraded): the next clean claim misses with reason `unconfirmed`, emits in full, and re-arms the cursor.
 
 | Collection outcome | Result | `cursor` | stderr `cursor_decision` |
 | --- | --- | --- | --- |
-| Clean; no usable cursor | `complete`, full facts | advance to the digest | `miss` |
+| Clean (or informational `stale` / `manual_provider_resource` warnings only); no usable cursor | `complete`, full facts | advance to the digest | `miss` |
+| Clean; prior stored cursor is `grafana-unconfirmed` | `complete`, full facts | advance to the digest | `miss` (`unconfirmed`) |
 | Clean; guards differ | `complete`, full facts | advance | `miss` (`guard_mismatch`) |
 | Clean; `full_at` missing or at least 24h old | `complete`, full facts | advance, `full_at` reset | `backstop_forced` (`age_cap`) |
-| Clean; digest differs (dashboard, rule, contact point, or alert changed, added, or deleted) | `complete`, full facts | advance | `advanced` (`content_changed`) |
+| Clean; digest differs (dashboard, rule, contact point, alert, or informational warning changed, added, or deleted) | `complete`, full facts | advance | `advanced` (`content_changed`) |
 | Clean; digest, guards, and age cap all match | `unchanged`, zero facts, one `progress` status | preserved, original `full_at` kept | `unchanged` |
-| `partial`, truncated read, or any `coverage_warning` | `partial` or `complete` with facts | `{"hold": true}` | `held` |
-| `retryable` or `terminal` | failure result | never emitted | none |
+| `partial`, truncated read, API/coverage-loss or unrecognized/unrepresented warning, or unusable digest | `partial` or `complete` with facts | `{"cursor_value": "grafana-unconfirmed"}` (sentinel advance, no metadata) | `advanced` (`unconfirmed`) (or `ignored_invalid` if the injected cursor was malformed) |
+| `retryable` or `terminal` | failure result | never emitted | none (or `ignored_invalid` if an injected `host_scope_cursor` was malformed before the failure) |
 
-Active alerts are part of the digest, so a scope with firing or pending alerts changes digest as alert state changes and collects in full; the 24-hour age cap bounds how long an unchanged result can stand in for a full emit.
+Active alerts and informational warnings are part of the digest, so a scope with firing or pending alerts or changing staleness changes digest and collects in full; the 24-hour age cap bounds how long an unchanged result can stand in for a full emit.
 
 ### `targets[]` fields
 
