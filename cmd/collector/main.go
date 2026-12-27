@@ -13,8 +13,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -24,6 +22,7 @@ import (
 	sdkseed "github.com/eshu-hq/eshu-sdk/collector/seed"
 
 	collector "github.com/eshu-hq/eshu-collector-grafana"
+	"github.com/eshu-hq/eshu-collector-grafana/internal/scopecursor"
 )
 
 func main() {
@@ -82,12 +81,10 @@ func runClaim(
 		return err
 	}
 	handler := collector.Handler{Getenv: getenv, Now: now, Stderr: stderr}
-	result := handler.Handle(ctx, request)
-	encoded, err := json.Marshal(result)
-	if err != nil {
-		return errors.New("encode result")
-	}
-	if _, err := stdout.Write(append(encoded, '\n')); err != nil {
+	result, cursor := handler.HandleWithCursor(ctx, request)
+	// Encode refuses a cursor on a retryable or terminal result and validates
+	// every cursor wire bound before a byte reaches stdout.
+	if err := scopecursor.Encode(stdout, result, cursor); err != nil {
 		return fmt.Errorf("write result: %w", err)
 	}
 	return nil

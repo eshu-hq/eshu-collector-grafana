@@ -18,6 +18,7 @@ import (
 
 	collector "github.com/eshu-hq/eshu-collector-grafana"
 	"github.com/eshu-hq/eshu-collector-grafana/grant"
+	"github.com/eshu-hq/eshu-collector-grafana/internal/scopecursor"
 )
 
 // stubGrafana serves the three provider endpoints the entrypoint reads: one
@@ -147,12 +148,13 @@ func TestRunClaimServesOneRequestAsOneResult(t *testing.T) {
 		if err != nil {
 			t.Fatalf("runClaim(%v) error = %v, stderr = %s", args, err, stderr.String())
 		}
-		var result sdk.Result
+		var wire scopecursor.WireResult
 		decoder := json.NewDecoder(&stdout)
 		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&result); err != nil {
+		if err := decoder.Decode(&wire); err != nil {
 			t.Fatalf("decode result: %v", err)
 		}
+		result := wire.Result
 		if result.State != sdk.ResultComplete && result.State != sdk.ResultPartial {
 			t.Fatalf("result state = %q, want complete or partial", result.State)
 		}
@@ -264,59 +266,228 @@ func TestRunClaimRejectsUnexpectedArguments(t *testing.T) {
 	}
 }
 
-// TestRunClaimToleratesHostScopeCursorWithByteIdenticalStdout is the Release T
-// binary-edge golden diff: a valid, malformed, or oversized host_scope_cursor
-// in Request.Config never fails the command, and stdout is byte-identical to
-// the same request without it, with no top-level "cursor" field.
-func TestRunClaimToleratesHostScopeCursorWithByteIdenticalStdout(t *testing.T) {
+// runWire runs one claim through the command with an optional injected
+// host_scope_cursor and decodes the exact stdout wire result.
+func runWire(t *testing.T, serverURL string, cursor any, now time.Time) (scopecursor.WireResult, string) {
+	t.Helper()
+	var request map[string]any
+	if err := json.Unmarshal(smokeRequest(t, serverURL, smokeGrant()), &request); err != nil {
+		t.Fatalf("decode request: %v", err)
+	}
+	if cursor != nil {
+		request["config"].(map[string]any)["host_scope_cursor"] = cursor
+	}
+	raw, err := json.Marshal(request)
+	if err != nil {
+		t.Fatalf("encode request: %v", err)
+	}
+	var stdout, stderr bytes.Buffer
+	if err := runClaim(context.Background(), nil, bytes.NewReader(raw), &stdout, &stderr, testGetenv, func() time.Time { return now }); err != nil {
+		t.Fatalf("runClaim() error = %v, stderr = %s", err, stderr.String())
+	}
+	var wire scopecursor.WireResult
+	decoder := json.NewDecoder(&stdout)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&wire); err != nil {
+		t.Fatalf("decode wire result: %v", err)
+	}
+	return wire, stderr.String()
+}
+
+// TestRunClaimAdvancesThenReportsUnchangedThroughTheWire is the end-to-end
+// Release E proof against a real HTTP client: claim one advances the cursor,
+// feeding that exact cursor back makes claim two an unchanged result with zero
+// facts and the cursor preserved, and the stored full_at is not advanced.
+func TestRunClaimAdvancesThenReportsUnchangedThroughTheWire(t *testing.T) {
 	t.Parallel()
 
 	server := stubGrafana(t)
-	run := func(t *testing.T, cursor any, withCursor bool) []byte {
-		t.Helper()
-		base := smokeRequest(t, server.URL, smokeGrant())
-		if withCursor {
-			var request map[string]any
-			if err := json.Unmarshal(base, &request); err != nil {
-				t.Fatalf("decode request: %v", err)
-			}
-			request["config"].(map[string]any)["host_scope_cursor"] = cursor
-			var err error
-			if base, err = json.Marshal(request); err != nil {
-				t.Fatalf("encode request: %v", err)
-			}
-		}
-		var stdout, stderr bytes.Buffer
-		if err := runClaim(context.Background(), nil, bytes.NewReader(base), &stdout, &stderr, testGetenv, fixedNow); err != nil {
-			t.Fatalf("runClaim() error = %v, stderr = %s", err, stderr.String())
-		}
-		return stdout.Bytes()
+	first, _ := runWire(t, server.URL, nil, fixedNow())
+	if first.State != sdk.ResultComplete || first.Cursor == nil || first.Cursor.Hold || first.Cursor.CursorValue == "" {
+		t.Fatalf("first state=%q cursor=%+v, want complete with an advance", first.State, first.Cursor)
 	}
-	baseline := run(t, nil, false)
-	var decoded sdk.Result
-	if err := json.Unmarshal(baseline, &decoded); err != nil {
-		t.Fatalf("decode baseline: %v", err)
+	if first.Cursor.CursorValue != first.Generation.FreshnessHint {
+		t.Fatalf("cursor_value = %q, want the freshness hint %q", first.Cursor.CursorValue, first.Generation.FreshnessHint)
 	}
-	if decoded.State == sdk.ResultTerminal || len(decoded.Facts) == 0 {
-		t.Fatalf("baseline state = %q facts = %d, want a collected result", decoded.State, len(decoded.Facts))
+	metadata := map[string]any{}
+	for k, v := range first.Cursor.Metadata {
+		metadata[k] = v
 	}
-	cases := map[string]any{
-		"valid": map[string]any{
-			"cursor_value": "opaque", "etag": "e1", "serial": "7",
-			"watermark_at": "2026-11-01T11:00:00Z",
-			"metadata":     map[string]any{"config_fingerprint": "abc"},
-			"cas_version":  3, "updated_at": "2026-11-01T11:30:00Z",
-		},
+	hostCursor := map[string]any{
+		"cursor_value": first.Cursor.CursorValue,
+		"metadata":     metadata,
+		"cas_version":  1,
+		"updated_at":   fixedNow().Format(time.RFC3339),
+	}
+
+	second, stderr := runWire(t, server.URL, hostCursor, fixedNow().Add(3*time.Hour))
+	if second.State != sdk.ResultUnchanged || len(second.Facts) != 0 {
+		t.Fatalf("second state=%q facts=%d, want unchanged with zero facts", second.State, len(second.Facts))
+	}
+	if second.Cursor == nil || second.Cursor.CursorValue != first.Cursor.CursorValue ||
+		second.Cursor.Metadata[scopecursor.MetaFullAt] != fixedNow().Format(time.RFC3339) {
+		t.Fatalf("second cursor = %+v, want preserved value and original full_at", second.Cursor)
+	}
+	if !strings.Contains(stderr, `"cursor_decision":"unchanged"`) {
+		t.Fatalf("stderr = %q, want an unchanged diagnostic", stderr)
+	}
+
+	// Past the 24h age cap the same content must emit in full again.
+	third, stderr := runWire(t, server.URL, hostCursor, fixedNow().Add(25*time.Hour))
+	if third.State != sdk.ResultComplete || len(third.Facts) == 0 {
+		t.Fatalf("third state=%q facts=%d, want a full backstop emit", third.State, len(third.Facts))
+	}
+	if !strings.Contains(stderr, `"cursor_decision":"backstop_forced"`) {
+		t.Fatalf("stderr = %q, want a backstop_forced diagnostic", stderr)
+	}
+}
+
+// TestRunClaimToleratesMalformedHostCursor keeps the fail-open contract: any
+// unusable cursor yields a full non-terminal collection that re-arms the cursor.
+func TestRunClaimToleratesMalformedHostCursor(t *testing.T) {
+	t.Parallel()
+
+	server := stubGrafana(t)
+	for name, cursor := range map[string]any{
 		"malformed": "not-an-object",
 		"oversized": map[string]any{"cursor_value": strings.Repeat("x", 64<<10)},
+	} {
+		wire, stderr := runWire(t, server.URL, cursor, fixedNow())
+		if wire.State == sdk.ResultTerminal || len(wire.Facts) == 0 {
+			t.Fatalf("%s: state=%q facts=%d, want a full collected result", name, wire.State, len(wire.Facts))
+		}
+		if wire.Cursor == nil || wire.Cursor.CursorValue == "" {
+			t.Fatalf("%s: cursor = %+v, want a re-armed advance", name, wire.Cursor)
+		}
+		if !strings.Contains(stderr, `"cursor_decision":"ignored_invalid"`) || strings.Contains(stderr, "xxxx") {
+			t.Fatalf("%s: stderr = %q, want one bounded ignored_invalid line", name, stderr)
+		}
 	}
-	for name, cursor := range cases {
-		got := run(t, cursor, true)
-		if !bytes.Equal(got, baseline) {
-			t.Fatalf("%s: stdout differs from the no-cursor baseline", name)
+}
+
+// TestRunClaimStaleAfterUnchangedAndDegradedRecoveryThroughTheWire proves
+// end-to-end through the real HTTPClient and stdio wire that:
+//  1. A complete scan with stale_after emitting WarningStale advances on claim 1
+//     and short-circuits to ResultUnchanged on claim 2.
+//  2. A degraded partial scan (dashboard detail 403) advances the cursor to
+//     grafana-unconfirmed so claim 4 (clean recovery) emits in full rather than
+//     stranding the graph on degraded evidence.
+func TestRunClaimStaleAfterUnchangedAndDegradedRecoveryThroughTheWire(t *testing.T) {
+	t.Parallel()
+
+	degraded := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/search":
+			_, _ = w.Write([]byte(`[{"id":1,"uid":"dash-1","title":"Smoke","type":"dash-db","url":"/d/dash-1"}]`))
+		case "/api/dashboards/uid/dash-1":
+			if degraded {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"message":"forbidden"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"meta":{"updated":"2026-05-16T11:00:00Z"},"dashboard":{"uid":"dash-1","title":"Smoke","panels":[]}}`))
+		case "/api/datasources":
+			_, _ = w.Write([]byte(`[{"id":1,"uid":"ds-1","name":"Prom","type":"prometheus","url":"http://prom:9090"}]`))
+		case "/api/v1/provisioning/alert-rules":
+			_, _ = w.Write([]byte(`[{"uid":"rule-1","title":"High errors","ruleGroup":"smoke","folderUID":"general","condition":"A","updated":"2026-05-16T11:00:00Z"}]`))
+		case "/api/v1/provisioning/contact-points":
+			_, _ = w.Write([]byte(`[{"uid":"cp-1","name":"default-slack","type":"slack","settings":{"recipient":"#ops"}}]`))
+		case "/api/v1/provisioning/policies":
+			_, _ = w.Write([]byte(`{"receiver":"default-slack"}`))
+		case "/api/alertmanager/grafana/api/v2/alerts":
+			_, _ = w.Write([]byte(`[]`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
 		}
-		if bytes.Contains(got, []byte(`"cursor"`)) {
-			t.Fatalf(`%s: stdout carries a "cursor" field, want none`, name)
+	}))
+	t.Cleanup(server.Close)
+
+	runWithStaleAfter := func(cursor any, now time.Time) (scopecursor.WireResult, string) {
+		var request map[string]any
+		if err := json.Unmarshal(smokeRequest(t, server.URL, smokeGrant()), &request); err != nil {
+			t.Fatalf("decode request: %v", err)
 		}
+		cfg := request["config"].(map[string]any)
+		cfg["targets"].([]any)[0].(map[string]any)["stale_after"] = "24h"
+		if cursor != nil {
+			cfg["host_scope_cursor"] = cursor
+		}
+		raw, err := json.Marshal(request)
+		if err != nil {
+			t.Fatalf("encode request: %v", err)
+		}
+		var stdout, stderr bytes.Buffer
+		if err := runClaim(context.Background(), nil, bytes.NewReader(raw), &stdout, &stderr, testGetenv, func() time.Time { return now }); err != nil {
+			t.Fatalf("runClaim() error = %v, stderr = %s", err, stderr.String())
+		}
+		var wire scopecursor.WireResult
+		decoder := json.NewDecoder(&stdout)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&wire); err != nil {
+			t.Fatalf("decode wire result: %v", err)
+		}
+		return wire, stderr.String()
+	}
+
+	toHostCursor := func(u *scopecursor.Update, cas int, at time.Time) map[string]any {
+		hc := map[string]any{
+			"cursor_value": u.CursorValue,
+			"cas_version":  cas,
+			"updated_at":   at.Format(time.RFC3339),
+		}
+		if len(u.Metadata) > 0 {
+			meta := map[string]any{}
+			for k, v := range u.Metadata {
+				meta[k] = v
+			}
+			hc["metadata"] = meta
+		}
+		return hc
+	}
+
+	// Claim 1: complete scan with stale_after emits WarningStale and advances cursor.
+	first, _ := runWithStaleAfter(nil, fixedNow())
+	if first.State != sdk.ResultComplete || first.Cursor == nil || first.Cursor.CursorValue != first.Generation.FreshnessHint {
+		t.Fatalf("claim1 state=%q cursor=%+v, want complete digest advance", first.State, first.Cursor)
+	}
+	hasStaleWarning := false
+	for _, f := range first.Facts {
+		if f.Kind == "observability.coverage_warning" && f.Payload["warning_kind"] == "stale" {
+			hasStaleWarning = true
+		}
+	}
+	if !hasStaleWarning {
+		t.Fatal("claim1 emitted no stale coverage_warning fact")
+	}
+
+	// Claim 2: identical stale state returns ResultUnchanged with zero facts.
+	second, _ := runWithStaleAfter(toHostCursor(first.Cursor, 1, fixedNow()), fixedNow().Add(time.Hour))
+	if second.State != sdk.ResultUnchanged || len(second.Facts) != 0 {
+		t.Fatalf("claim2 state=%q facts=%d, want unchanged with zero facts", second.State, len(second.Facts))
+	}
+
+	// Claim 3: degraded partial scan emits grafana-unconfirmed sentinel.
+	degraded = true
+	third, stderr3 := runWithStaleAfter(toHostCursor(second.Cursor, 2, fixedNow().Add(time.Hour)), fixedNow().Add(2*time.Hour))
+	if third.State != sdk.ResultPartial || len(third.Facts) == 0 {
+		t.Fatalf("claim3 state=%q facts=%d, want partial with facts", third.State, len(third.Facts))
+	}
+	if third.Cursor == nil || third.Cursor.Hold || third.Cursor.CursorValue != collector.CursorUnconfirmedSentinel || len(third.Cursor.Metadata) != 0 {
+		t.Fatalf("claim3 cursor = %+v, want grafana-unconfirmed sentinel", third.Cursor)
+	}
+	if !strings.Contains(stderr3, `"cursor_decision":"advanced"`) || !strings.Contains(stderr3, `"reason":"unconfirmed"`) {
+		t.Fatalf("claim3 stderr = %q, want advanced/unconfirmed", stderr3)
+	}
+
+	// Claim 4: Grafana recovers to identical clean state; must emit full ResultComplete, not ResultUnchanged.
+	degraded = false
+	fourth, stderr4 := runWithStaleAfter(toHostCursor(third.Cursor, 3, fixedNow().Add(2*time.Hour)), fixedNow().Add(3*time.Hour))
+	if fourth.State != sdk.ResultComplete || len(fourth.Facts) == 0 {
+		t.Fatalf("claim4 state=%q facts=%d, want full complete recovery", fourth.State, len(fourth.Facts))
+	}
+	if !strings.Contains(stderr4, `"cursor_decision":"miss"`) || !strings.Contains(stderr4, `"reason":"unconfirmed"`) {
+		t.Fatalf("claim4 stderr = %q, want miss/unconfirmed", stderr4)
 	}
 }

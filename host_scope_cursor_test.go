@@ -17,9 +17,10 @@ import (
 	"github.com/eshu-hq/eshu-collector-grafana/internal/scopecursor"
 )
 
-// hostCursorCases are the host_scope_cursor values the host may inject. The
-// collector is tolerance-only (eshu-hq/eshu#13386): every one of them must
-// leave the result byte-identical to a request with no cursor at all.
+// hostCursorCases are the host_scope_cursor values the host may inject. None of
+// them matches a stored guard, so every one must leave the result byte-identical
+// to a request with no cursor at all (the cursor only ever changes the result
+// when it proves the content unchanged; see cursor_test.go).
 func hostCursorCases() map[string]struct {
 	value      any
 	wantReason string
@@ -79,11 +80,13 @@ func handleJSON(t *testing.T, config map[string]any, stderr *bytes.Buffer) []byt
 	return encoded
 }
 
-// TestHandleToleratesHostScopeCursorWithByteIdenticalOutput is the Release T
-// golden diff: any host_scope_cursor value within the 1 MiB stdin request cap,
-// valid or not, yields a non-terminal result byte-identical to the no-cursor
-// request, and the output never carries a top-level "cursor" field.
-func TestHandleToleratesHostScopeCursorWithByteIdenticalOutput(t *testing.T) {
+// TestHandleToleratesNonMatchingHostScopeCursorWithByteIdenticalOutput keeps
+// the Release T golden diff under Release E: any host_scope_cursor value
+// within the 1 MiB stdin request cap that does not prove the content
+// unchanged, valid or not, yields a non-terminal Handle result byte-identical
+// to the no-cursor request. Handle discards the cursor update, so the result
+// bytes never carry a "cursor" field.
+func TestHandleToleratesNonMatchingHostScopeCursorWithByteIdenticalOutput(t *testing.T) {
 	t.Parallel()
 
 	baseline := handleJSON(t, testConfig(), nil)
@@ -112,8 +115,11 @@ func TestHandleToleratesHostScopeCursorWithByteIdenticalOutput(t *testing.T) {
 				t.Fatal(`output carries a top-level "cursor" field, want none`)
 			}
 			if tc.wantReason == "" {
-				if stderr.Len() != 0 {
-					t.Fatalf("stderr = %q, want no diagnostic for a usable or absent cursor", stderr.String())
+				// A usable (or null) cursor is a guard miss here: at most one
+				// bounded "miss" diagnostic, never an ignored_invalid.
+				if line := strings.TrimSpace(stderr.String()); line != "" &&
+					(strings.Count(line, "\n") != 0 || !strings.Contains(line, `"cursor_decision":"miss"`)) {
+					t.Fatalf("stderr = %q, want at most one miss diagnostic for a usable or absent cursor", stderr.String())
 				}
 				return
 			}

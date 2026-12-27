@@ -44,21 +44,21 @@ type Settings struct {
 // by scope), so they are accepted and the per-target claim-scope check
 // below stays the gate.
 //
-// The host may inject a "host_scope_cursor" key (eshu-hq/eshu#13386). This
-// collector is tolerance-only: it strips the key before strict decoding and
-// ignores its value, so a valid, malformed, or oversized cursor never changes
-// the result and never fails the claim.
+// The host may inject a "host_scope_cursor" key (eshu-hq/eshu#13386). It is
+// stripped before strict decoding so the unknown-key rule still applies to
+// every other key, and a valid, malformed, or oversized cursor never fails the
+// claim: a malformed one is ignored and the claim stays a full collection.
 func ParseSettings(raw map[string]any, claimScopeID string, getenv func(string) string) (Settings, error) {
 	settings, _, err := parseSettings(raw, claimScopeID, getenv)
 	return settings, err
 }
 
-// parseSettings is ParseSettings plus the closed invalid-reason token from
-// stripping host_scope_cursor ("" when the key was absent or well formed).
-func parseSettings(raw map[string]any, claimScopeID string, getenv func(string) string) (Settings, string, error) {
-	_, _, raw, invalidReason := scopecursor.ExtractFromConfig(raw)
+// parseSettings is ParseSettings plus the host cursor state extracted from the
+// stripped host_scope_cursor key.
+func parseSettings(raw map[string]any, claimScopeID string, getenv func(string) string) (Settings, hostCursor, error) {
+	state, found, raw, invalidReason := scopecursor.ExtractFromConfig(raw)
 	settings, err := decodeSettings(raw, claimScopeID, getenv)
-	return settings, invalidReason, err
+	return settings, hostCursor{state: state, found: found, invalidReason: invalidReason}, err
 }
 
 func decodeSettings(raw map[string]any, claimScopeID string, getenv func(string) string) (Settings, error) {
