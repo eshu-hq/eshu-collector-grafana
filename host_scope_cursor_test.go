@@ -80,13 +80,13 @@ func handleJSON(t *testing.T, config map[string]any, stderr *bytes.Buffer) []byt
 	return encoded
 }
 
-// TestHandleToleratesHostScopeCursorWithByteIdenticalOutput is the Release T
-// golden diff, kept under Release E: any host_scope_cursor value within the
-// 1 MiB stdin request cap that does not prove the content unchanged, valid or
-// not, yields a non-terminal Handle result byte-identical to the no-cursor
-// request. Handle never returns the cursor update, so the result bytes never
-// carry a "cursor" field.
-func TestHandleToleratesHostScopeCursorWithByteIdenticalOutput(t *testing.T) {
+// TestHandleToleratesNonMatchingHostScopeCursorWithByteIdenticalOutput keeps
+// the Release T golden diff under Release E: any host_scope_cursor value
+// within the 1 MiB stdin request cap that does not prove the content
+// unchanged, valid or not, yields a non-terminal Handle result byte-identical
+// to the no-cursor request. Handle discards the cursor update, so the result
+// bytes never carry a "cursor" field.
+func TestHandleToleratesNonMatchingHostScopeCursorWithByteIdenticalOutput(t *testing.T) {
 	t.Parallel()
 
 	baseline := handleJSON(t, testConfig(), nil)

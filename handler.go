@@ -74,11 +74,14 @@ func (h Handler) newClient(target grafana.TargetConfig) (grafana.EvidenceClient,
 }
 
 // Handle collects the Grafana target named by the claim and returns the SDK
-// result the host validates and commits. A delivered grant is enforced at
-// every emission through the claim-driven source: only a delivered-but-
-// unusable grant ends terminal with zero facts (the host delivers none).
-// It never returns facts together with a failure state, never lets a credential into a
-// result, and echoes the claim unchanged so the host's identity check
+// result the host validates and commits. It delegates to HandleWithCursor and
+// discards the optional cursor update: a matching, in-age host_scope_cursor
+// therefore collapses the returned result to ResultUnchanged with zero facts
+// while callers that need cursor continuity must call HandleWithCursor. A
+// delivered grant is enforced at every emission through the claim-driven
+// source: a delivered-but-unusable grant ends terminal with zero facts. It
+// never returns facts together with a failure state, never lets a credential
+// into a result, and echoes the claim unchanged so the host's identity check
 // passes.
 func (h Handler) Handle(ctx context.Context, request Request) sdk.Result {
 	result, _ := h.HandleWithCursor(ctx, request)
