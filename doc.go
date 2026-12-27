@@ -11,6 +11,14 @@
 // own: the host request carries no grant, so host-side admission is the
 // operative gate and grant.Check guards only a delivered-but-wrong grant.
 //
+// The host may inject durable cursor state as config.host_scope_cursor
+// (eshu-hq/eshu#13386). Handler.HandleWithCursor compares the content digest
+// of a clean collection with that cursor and, when the digest, config
+// fingerprint, digest version, and 24-hour age cap all agree, returns an
+// unchanged result with zero facts; it holds the cursor on any partial,
+// truncated, or warning-bearing collection and emits none on retryable or
+// terminal results.
+//
 // The claim-driven source lives in the grafana package and the grant edge
 // in the grant package; this package adapts the host wire to those two
 // seams.

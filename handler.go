@@ -80,24 +80,36 @@ func (h Handler) newClient(target grafana.TargetConfig) (grafana.EvidenceClient,
 // result, and echoes the claim unchanged so the host's identity check
 // passes.
 func (h Handler) Handle(ctx context.Context, request Request) sdk.Result {
+	result, _ := h.HandleWithCursor(ctx, request)
+	return result
+}
+
+// HandleWithCursor is Handle plus the optional host scope cursor update the
+// entrypoint writes beside the result (eshu-hq/eshu#13386). The update is nil
+// on every retryable or terminal result. On a clean collection it advances the
+// cursor to the content digest, or — when the digest, config fingerprint,
+// digest version, and 24-hour age cap all agree with the host cursor — the
+// result collapses to unchanged with zero facts. A partial, truncated, or
+// warning-bearing collection returns an explicit hold.
+func (h Handler) HandleWithCursor(ctx context.Context, request Request) (sdk.Result, *scopecursor.Update) {
 	started := h.now()
 	claim := request.Claim
 	if claim.CollectorKind != "" && claim.CollectorKind != CollectorKind {
-		return h.terminalResult(claim, started, grafana.FailureTerminal)
+		return h.terminalResult(claim, started, grafana.FailureTerminal), nil
 	}
-	settings, invalidCursor, err := parseSettings(request.Config, claim.Scope.ID, h.getenv)
-	if invalidCursor != "" {
-		// Tolerance only: the cursor is ignored and collection stays full.
-		scopecursor.LogDecision(h.Stderr, scopecursor.DecisionIgnoredInvalid, invalidCursor)
+	settings, host, err := parseSettings(request.Config, claim.Scope.ID, h.getenv)
+	if host.invalidReason != "" {
+		// An unusable cursor is ignored: collection stays full and re-arms it.
+		scopecursor.LogDecision(h.Stderr, scopecursor.DecisionIgnoredInvalid, host.invalidReason)
 	}
 	if err != nil {
 		// A claim naming a scope the config no longer carries is likely
 		// stale — the host has not caught up — so it releases the claim
 		// for a bounded retry instead of terminal-failing it.
 		if strings.Contains(err.Error(), "is not configured") {
-			return h.retryableResult(claim, started, grafana.FailureRetryable)
+			return h.retryableResult(claim, started, grafana.FailureRetryable), nil
 		}
-		return h.terminalResult(claim, started, grafana.FailureTerminal)
+		return h.terminalResult(claim, started, grafana.FailureTerminal), nil
 	}
 	var target *grafana.TargetConfig
 	for i := range settings.Targets {
@@ -107,7 +119,7 @@ func (h Handler) Handle(ctx context.Context, request Request) sdk.Result {
 		}
 	}
 	if target == nil {
-		return h.retryableResult(claim, started, grafana.FailureRetryable)
+		return h.retryableResult(claim, started, grafana.FailureRetryable), nil
 	}
 	// The host chart sets only the generic instance env; the claim always
 	// carries the instance, mirroring the mimir satellite. Prefer the
@@ -117,7 +129,7 @@ func (h Handler) Handle(ctx context.Context, request Request) sdk.Result {
 		instanceID = strings.TrimSpace(claim.InstanceID)
 	}
 	if instanceID == "" {
-		return h.terminalResult(claim, started, grafana.FailureTerminal)
+		return h.terminalResult(claim, started, grafana.FailureTerminal), nil
 	}
 	source, err := grafana.NewClaimedSource(grafana.SourceConfig{
 		CollectorInstanceID: instanceID,
@@ -127,13 +139,13 @@ func (h Handler) Handle(ctx context.Context, request Request) sdk.Result {
 		Metrics:             grafana.DiscardMetrics(),
 	})
 	if err != nil {
-		return h.terminalResult(claim, started, grafana.FailureTerminal)
+		return h.terminalResult(claim, started, grafana.FailureTerminal), nil
 	}
 	collected, err := source.Collect(ctx, claim, request.Grant)
 	if err != nil {
-		return h.collectErrorResult(claim, started, err)
+		return h.collectErrorResult(claim, started, err), nil
 	}
-	return collected
+	return h.finishCursor(collected, host, grafana.TargetConfigFingerprint(*target, instanceID))
 }
 
 // collectErrorResult maps a Collect failure onto the host retry contract. A

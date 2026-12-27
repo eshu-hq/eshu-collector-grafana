@@ -11,7 +11,7 @@ flowchart LR
 
 ## Should you reach for this?
 
-Use this collector when Eshu needs live observations of Grafana dashboards, folders, datasources, alert rules, contact points, and active alerts (six fact kinds, collector version `0.1.8`, read from eight read-only GET endpoints).
+Use this collector when Eshu needs live observations of Grafana dashboards, folders, datasources, alert rules, contact points, and active alerts (six fact kinds, collector version `0.2.0`, read from eight read-only GET endpoints).
 
 Skip it if you want a standalone exporter, a dashboard backup tool, or anything that mutates Grafana. The binary runs one claim per invocation from stdin and never modifies Grafana.
 

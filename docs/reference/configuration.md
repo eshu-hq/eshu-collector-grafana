@@ -22,9 +22,23 @@ When embedding the `grafana` package directly in Go, no environment variables ar
 
 `collector.ParseSettings` decodes the request `config` object with unknown fields rejected (`DisallowUnknownFields`). Top-level `provider` and `scope_id` envelope keys are accepted alongside `targets`.
 
-### `host_scope_cursor` (tolerated, ignored)
+### `host_scope_cursor` (host scope cursor, Class D content digest)
 
-The host may inject `config.host_scope_cursor` (eshu-hq/eshu#13386). This collector is tolerance-only: it strips the key before strict config decoding, ignores its value, collects in full, and emits no `cursor` field. Any malformed or wire-oversized cursor value within the 1 MiB stdin request cap (`MaxRequestBytes`, enforced by `ParseRequest` before cursor stripping) never fails the claim; it only writes one bounded `scope_cursor` / `ignored_invalid` line to stderr.
+The host may inject `config.host_scope_cursor` (eshu-hq/eshu#13386) holding the cursor this collector stored on an earlier claim. Grafana's `/api/search` returns no per-dashboard `version`, so the cursor is a canonical content digest: `cursor_value` is the `generation.freshness_hint` (`grafana_observed_metadata:<sha256>`) computed over every emitted fact, excluding run-scoped generation IDs and wall-clock observation timestamps. The key is stripped before strict config decoding, so every other unknown key still fails closed. A malformed or wire-oversized cursor within the 1 MiB stdin request cap (`MaxRequestBytes`) never fails the claim: it is ignored, the claim collects in full and re-arms the cursor, and one bounded `scope_cursor` / `ignored_invalid` line goes to stderr.
+
+Cursor metadata carries only `config_fingerprint`, `digest_version` (`grafana-cursor-v1`), and `full_at`. `config_fingerprint` is the SHA-256 of the effective non-secret target config (collector instance, provider, scope, instance ID, sanitized base URL, limits, concurrency, `stale_after`, sorted `declared_uids`, `observed_only_hint`). It never covers the token or URL userinfo, query, or fragment, so token rotation does not force a full collection and no secret reaches cursor state.
+
+| Collection outcome | Result | `cursor` | stderr `cursor_decision` |
+| --- | --- | --- | --- |
+| Clean; no usable cursor | `complete`, full facts | advance to the digest | `miss` |
+| Clean; guards differ | `complete`, full facts | advance | `miss` (`guard_mismatch`) |
+| Clean; `full_at` missing or at least 24h old | `complete`, full facts | advance, `full_at` reset | `backstop_forced` (`age_cap`) |
+| Clean; digest differs (dashboard, rule, contact point, or alert changed, added, or deleted) | `complete`, full facts | advance | `advanced` (`content_changed`) |
+| Clean; digest, guards, and age cap all match | `unchanged`, zero facts, one `progress` status | preserved, original `full_at` kept | `unchanged` |
+| `partial`, truncated read, or any `coverage_warning` | `partial` or `complete` with facts | `{"hold": true}` | `held` |
+| `retryable` or `terminal` | failure result | never emitted | none |
+
+Active alerts are part of the digest, so a scope with firing or pending alerts changes digest as alert state changes and collects in full; the 24-hour age cap bounds how long an unchanged result can stand in for a full emit.
 
 ### `targets[]` fields
 

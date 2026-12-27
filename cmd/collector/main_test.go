@@ -18,6 +18,7 @@ import (
 
 	collector "github.com/eshu-hq/eshu-collector-grafana"
 	"github.com/eshu-hq/eshu-collector-grafana/grant"
+	"github.com/eshu-hq/eshu-collector-grafana/internal/scopecursor"
 )
 
 // stubGrafana serves the three provider endpoints the entrypoint reads: one
@@ -147,12 +148,13 @@ func TestRunClaimServesOneRequestAsOneResult(t *testing.T) {
 		if err != nil {
 			t.Fatalf("runClaim(%v) error = %v, stderr = %s", args, err, stderr.String())
 		}
-		var result sdk.Result
+		var wire scopecursor.WireResult
 		decoder := json.NewDecoder(&stdout)
 		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&result); err != nil {
+		if err := decoder.Decode(&wire); err != nil {
 			t.Fatalf("decode result: %v", err)
 		}
+		result := wire.Result
 		if result.State != sdk.ResultComplete && result.State != sdk.ResultPartial {
 			t.Fatalf("result state = %q, want complete or partial", result.State)
 		}
@@ -264,59 +266,101 @@ func TestRunClaimRejectsUnexpectedArguments(t *testing.T) {
 	}
 }
 
-// TestRunClaimToleratesHostScopeCursorWithByteIdenticalStdout is the Release T
-// binary-edge golden diff: a valid, malformed, or oversized host_scope_cursor
-// in Request.Config never fails the command, and stdout is byte-identical to
-// the same request without it, with no top-level "cursor" field.
-func TestRunClaimToleratesHostScopeCursorWithByteIdenticalStdout(t *testing.T) {
+// runWire runs one claim through the command with an optional injected
+// host_scope_cursor and decodes the exact stdout wire result.
+func runWire(t *testing.T, serverURL string, cursor any, now time.Time) (scopecursor.WireResult, string) {
+	t.Helper()
+	var request map[string]any
+	if err := json.Unmarshal(smokeRequest(t, serverURL, smokeGrant()), &request); err != nil {
+		t.Fatalf("decode request: %v", err)
+	}
+	if cursor != nil {
+		request["config"].(map[string]any)["host_scope_cursor"] = cursor
+	}
+	raw, err := json.Marshal(request)
+	if err != nil {
+		t.Fatalf("encode request: %v", err)
+	}
+	var stdout, stderr bytes.Buffer
+	if err := runClaim(context.Background(), nil, bytes.NewReader(raw), &stdout, &stderr, testGetenv, func() time.Time { return now }); err != nil {
+		t.Fatalf("runClaim() error = %v, stderr = %s", err, stderr.String())
+	}
+	var wire scopecursor.WireResult
+	decoder := json.NewDecoder(&stdout)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&wire); err != nil {
+		t.Fatalf("decode wire result: %v", err)
+	}
+	return wire, stderr.String()
+}
+
+// TestRunClaimAdvancesThenReportsUnchangedThroughTheWire is the end-to-end
+// Release E proof against a real HTTP client: claim one advances the cursor,
+// feeding that exact cursor back makes claim two an unchanged result with zero
+// facts and the cursor preserved, and the stored full_at is not advanced.
+func TestRunClaimAdvancesThenReportsUnchangedThroughTheWire(t *testing.T) {
 	t.Parallel()
 
 	server := stubGrafana(t)
-	run := func(t *testing.T, cursor any, withCursor bool) []byte {
-		t.Helper()
-		base := smokeRequest(t, server.URL, smokeGrant())
-		if withCursor {
-			var request map[string]any
-			if err := json.Unmarshal(base, &request); err != nil {
-				t.Fatalf("decode request: %v", err)
-			}
-			request["config"].(map[string]any)["host_scope_cursor"] = cursor
-			var err error
-			if base, err = json.Marshal(request); err != nil {
-				t.Fatalf("encode request: %v", err)
-			}
-		}
-		var stdout, stderr bytes.Buffer
-		if err := runClaim(context.Background(), nil, bytes.NewReader(base), &stdout, &stderr, testGetenv, fixedNow); err != nil {
-			t.Fatalf("runClaim() error = %v, stderr = %s", err, stderr.String())
-		}
-		return stdout.Bytes()
+	first, _ := runWire(t, server.URL, nil, fixedNow())
+	if first.State != sdk.ResultComplete || first.Cursor == nil || first.Cursor.Hold || first.Cursor.CursorValue == "" {
+		t.Fatalf("first state=%q cursor=%+v, want complete with an advance", first.State, first.Cursor)
 	}
-	baseline := run(t, nil, false)
-	var decoded sdk.Result
-	if err := json.Unmarshal(baseline, &decoded); err != nil {
-		t.Fatalf("decode baseline: %v", err)
+	if first.Cursor.CursorValue != first.Generation.FreshnessHint {
+		t.Fatalf("cursor_value = %q, want the freshness hint %q", first.Cursor.CursorValue, first.Generation.FreshnessHint)
 	}
-	if decoded.State == sdk.ResultTerminal || len(decoded.Facts) == 0 {
-		t.Fatalf("baseline state = %q facts = %d, want a collected result", decoded.State, len(decoded.Facts))
+	metadata := map[string]any{}
+	for k, v := range first.Cursor.Metadata {
+		metadata[k] = v
 	}
-	cases := map[string]any{
-		"valid": map[string]any{
-			"cursor_value": "opaque", "etag": "e1", "serial": "7",
-			"watermark_at": "2026-11-01T11:00:00Z",
-			"metadata":     map[string]any{"config_fingerprint": "abc"},
-			"cas_version":  3, "updated_at": "2026-11-01T11:30:00Z",
-		},
+	hostCursor := map[string]any{
+		"cursor_value": first.Cursor.CursorValue,
+		"metadata":     metadata,
+		"cas_version":  1,
+		"updated_at":   fixedNow().Format(time.RFC3339),
+	}
+
+	second, stderr := runWire(t, server.URL, hostCursor, fixedNow().Add(3*time.Hour))
+	if second.State != sdk.ResultUnchanged || len(second.Facts) != 0 {
+		t.Fatalf("second state=%q facts=%d, want unchanged with zero facts", second.State, len(second.Facts))
+	}
+	if second.Cursor == nil || second.Cursor.CursorValue != first.Cursor.CursorValue ||
+		second.Cursor.Metadata[scopecursor.MetaFullAt] != fixedNow().Format(time.RFC3339) {
+		t.Fatalf("second cursor = %+v, want preserved value and original full_at", second.Cursor)
+	}
+	if !strings.Contains(stderr, `"cursor_decision":"unchanged"`) {
+		t.Fatalf("stderr = %q, want an unchanged diagnostic", stderr)
+	}
+
+	// Past the 24h age cap the same content must emit in full again.
+	third, stderr := runWire(t, server.URL, hostCursor, fixedNow().Add(25*time.Hour))
+	if third.State != sdk.ResultComplete || len(third.Facts) == 0 {
+		t.Fatalf("third state=%q facts=%d, want a full backstop emit", third.State, len(third.Facts))
+	}
+	if !strings.Contains(stderr, `"cursor_decision":"backstop_forced"`) {
+		t.Fatalf("stderr = %q, want a backstop_forced diagnostic", stderr)
+	}
+}
+
+// TestRunClaimToleratesMalformedHostCursor keeps the fail-open contract: any
+// unusable cursor yields a full non-terminal collection that re-arms the cursor.
+func TestRunClaimToleratesMalformedHostCursor(t *testing.T) {
+	t.Parallel()
+
+	server := stubGrafana(t)
+	for name, cursor := range map[string]any{
 		"malformed": "not-an-object",
 		"oversized": map[string]any{"cursor_value": strings.Repeat("x", 64<<10)},
-	}
-	for name, cursor := range cases {
-		got := run(t, cursor, true)
-		if !bytes.Equal(got, baseline) {
-			t.Fatalf("%s: stdout differs from the no-cursor baseline", name)
+	} {
+		wire, stderr := runWire(t, server.URL, cursor, fixedNow())
+		if wire.State == sdk.ResultTerminal || len(wire.Facts) == 0 {
+			t.Fatalf("%s: state=%q facts=%d, want a full collected result", name, wire.State, len(wire.Facts))
 		}
-		if bytes.Contains(got, []byte(`"cursor"`)) {
-			t.Fatalf(`%s: stdout carries a "cursor" field, want none`, name)
+		if wire.Cursor == nil || wire.Cursor.CursorValue == "" {
+			t.Fatalf("%s: cursor = %+v, want a re-armed advance", name, wire.Cursor)
+		}
+		if !strings.Contains(stderr, `"cursor_decision":"ignored_invalid"`) || strings.Contains(stderr, "xxxx") {
+			t.Fatalf("%s: stderr = %q, want one bounded ignored_invalid line", name, stderr)
 		}
 	}
 }

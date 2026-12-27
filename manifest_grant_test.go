@@ -198,3 +198,15 @@ func TestGrantExampleCoversExactlyTheManifestKinds(t *testing.T) {
 		t.Fatalf("grants cover %v, manifest declares %v", got, declared)
 	}
 }
+
+// TestManifestCompatibleCoreRejectsPreCursorCore pins the host scope cursor
+// compat floor: core v0.1.0 predates eshu-hq/eshu#13386 and fails closed on a
+// collector that emits a top-level cursor, so the range must start at 0.1.1
+// while still admitting the next tagged core and staying below 0.2.0.
+func TestManifestCompatibleCoreRejectsPreCursorCore(t *testing.T) {
+	t.Parallel()
+
+	if got := loadManifest(t).Spec.CompatibleCore; got != ">=0.1.1 <0.2.0" {
+		t.Fatalf("compatibleCore = %q, want %q", got, ">=0.1.1 <0.2.0")
+	}
+}

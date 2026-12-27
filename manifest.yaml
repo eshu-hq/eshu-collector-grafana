@@ -4,9 +4,12 @@ metadata:
   id: dev.eshu.collector.grafana
   name: Grafana collector
   publisher: eshu-hq
-  version: 0.1.8
+  version: 0.2.0
 spec:
-  compatibleCore: ">=0.0.5 <0.2.0"
+  # >=0.1.1 rejects core v0.1.0, which predates eshu-hq/eshu#13386 and would
+  # fail closed on this collector's host scope cursor output; it still admits
+  # a "dev" core build and the next tagged core v0.1.1+.
+  compatibleCore: ">=0.1.1 <0.2.0"
   componentType: collector
   collectorKinds:
     - grafana
