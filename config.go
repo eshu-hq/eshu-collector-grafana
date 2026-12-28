@@ -6,6 +6,7 @@ package collector
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -31,6 +32,10 @@ type activationTargetJSON struct {
 	ObservedOnlyHint     bool     `json:"observed_only_hint"`
 }
 
+// ErrScopeNotConfigured reports that a claim names a scope not present in the
+// enabled activation targets.
+var ErrScopeNotConfigured = errors.New("is not configured")
+
 // Settings is the validated per-claim configuration.
 type Settings struct {
 	Targets []grafana.TargetConfig
@@ -44,7 +49,7 @@ type Settings struct {
 // by scope), so they are accepted and the per-target claim-scope check
 // below stays the gate.
 //
-// The host may inject a "host_scope_cursor" key (eshu-hq/eshu#13386). It is
+// The host may inject a "host_scope_cursor" key. It is
 // stripped before strict decoding so the unknown-key rule still applies to
 // every other key, and a valid, malformed, or oversized cursor never fails the
 // claim: a malformed one is ignored and the claim stays a full collection.
@@ -110,7 +115,7 @@ func decodeSettings(raw map[string]any, claimScopeID string, getenv func(string)
 			}
 		}
 		if !found {
-			return Settings{}, configErrorf("claim scope %q is not configured", strings.TrimSpace(claimScopeID))
+			return Settings{}, configErrorf("claim scope %q %w", strings.TrimSpace(claimScopeID), ErrScopeNotConfigured)
 		}
 	}
 	return Settings{Targets: targets}, nil

@@ -65,7 +65,7 @@ Build a source with `grafana.NewClaimedSource`, then call `Collect(ctx, claim, g
 Create a dedicated **Grafana Service Account** and generate a Service Account token (`glsa_...`) with read-only access:
 
 - **Minimum built-in role:** `Viewer` (read-only). No `Editor`, `Admin`, or write scopes are needed — the collector issues only `GET` requests with no request body and never mutates Grafana.
-- **Fine-grained RBAC scopes (when restricted beyond `Viewer`):** If your Grafana deployment restricts `/api/datasources` or `/api/v1/provisioning/*` beyond the built-in `Viewer` role, grant read-only RBAC permissions for dashboards, folders, datasources, and alerting provisioning.
+- **Fine-grained RBAC scopes (when restricted beyond `Viewer`):** If your Grafana deployment restricts `/api/datasources` or `/api/v1/provisioning/*` beyond the built-in `Viewer` role, grant read-only RBAC actions: `dashboards:read`, `folders:read`, `datasources:read`, `alert.rules:read`, `alert.notifications:read`, and `alert.instances:read`.
 - **Read-only GET endpoints accessed:**
   - `GET /api/search` (folders and dashboards)
   - `GET /api/datasources` (datasources)
@@ -93,7 +93,7 @@ Full field tables live in [the configuration reference](docs/reference/configura
 | Emitted fact kinds, endpoints, and SDK pins | [docs/reference/facts.md](docs/reference/facts.md) |
 | Full docs index | [docs/README.md](docs/README.md) |
 
-Package comments in [`doc.go`](doc.go), [`grafana/doc.go`](grafana/doc.go), and [`grant/grant.go`](grant/grant.go) document each package's contract.
+Package comments in [`doc.go`](doc.go), [`grafana/doc.go`](grafana/doc.go), and [`grant/doc.go`](grant/doc.go) document each package's contract.
 
 ## Related repositories
 

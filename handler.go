@@ -24,13 +24,18 @@ import (
 // delivered-but-unusable grant, never for an absent one.
 const FailureGrantDenied = "grant_denied"
 
-// CollectorInstanceIDEnv names the environment variable carrying the
-// collector instance this satellite is bound to. The binding comes from the
-// host environment — never from the claim — so a claim addressed to another
+// InstanceIDEnv names the environment variable carrying the collector
+// instance this satellite is bound to. The binding comes from the host
+// environment — never from the claim — so a claim addressed to another
 // instance terminal-fails instead of collecting under a borrowed identity.
 // An unset variable fails the claim closed: collecting without an instance
 // binding would emit facts the host cannot attribute.
-const CollectorInstanceIDEnv = "ESHU_GRAFANA_COLLECTOR_INSTANCE_ID"
+const InstanceIDEnv = "ESHU_GRAFANA_COLLECTOR_INSTANCE_ID"
+
+// CollectorInstanceIDEnv is a deprecated alias for InstanceIDEnv.
+//
+// Deprecated: Use InstanceIDEnv.
+const CollectorInstanceIDEnv = InstanceIDEnv
 
 // Handler runs one claim. The zero value is usable: it reads the process
 // environment, the wall clock, and the real Grafana HTTP client.
@@ -89,7 +94,7 @@ func (h Handler) Handle(ctx context.Context, request Request) sdk.Result {
 }
 
 // HandleWithCursor is Handle plus the optional host scope cursor update the
-// entrypoint writes beside the result (eshu-hq/eshu#13386). The update is nil
+// entrypoint writes beside the result. The update is nil
 // on every retryable or terminal result. On a clean collection (including
 // complete scans carrying only informational stale or manual_provider_resource
 // warnings) it advances the cursor to the content digest, or — when the digest,
@@ -113,7 +118,7 @@ func (h Handler) HandleWithCursor(ctx context.Context, request Request) (sdk.Res
 		// A claim naming a scope the config no longer carries is likely
 		// stale — the host has not caught up — so it releases the claim
 		// for a bounded retry instead of terminal-failing it.
-		if strings.Contains(err.Error(), "is not configured") {
+		if errors.Is(err, ErrScopeNotConfigured) {
 			return h.retryableResult(claim, started, grafana.FailureRetryable), nil
 		}
 		return h.terminalResult(claim, started, grafana.FailureTerminal), nil
@@ -131,7 +136,7 @@ func (h Handler) HandleWithCursor(ctx context.Context, request Request) (sdk.Res
 	// The host chart sets only the generic instance env; the claim always
 	// carries the instance, mirroring the mimir satellite. Prefer the
 	// explicit env when set, fall back to the claim.
-	instanceID := strings.TrimSpace(h.getenv(CollectorInstanceIDEnv))
+	instanceID := strings.TrimSpace(h.getenv(InstanceIDEnv))
 	if instanceID == "" {
 		instanceID = strings.TrimSpace(claim.InstanceID)
 	}

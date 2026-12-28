@@ -294,7 +294,7 @@ func (c HTTPClient) doJSON(
 }
 
 // grafanaOperationForEndpoint maps a Grafana REST endpoint to its bounded
-// failure operation token (#8258). An unknown endpoint keeps a blank token
+// failure operation token. An unknown endpoint keeps a blank token
 // and claim handling falls back to its stage operation.
 func grafanaOperationForEndpoint(endpoint string) string {
 	switch {

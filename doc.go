@@ -11,8 +11,8 @@
 // own: the host request carries no grant, so host-side admission is the
 // operative gate and grant.Check guards only a delivered-but-wrong grant.
 //
-// The host may inject durable cursor state as config.host_scope_cursor
-// (eshu-hq/eshu#13386). Handler.HandleWithCursor compares the content digest
+// The host may inject durable cursor state as config.host_scope_cursor.
+// Handler.HandleWithCursor compares the content digest
 // of a clean collection (including complete scans carrying only informational
 // stale or manual_provider_resource warnings, which are covered by
 // contentFreshnessHint) with that cursor and, when the digest, config

@@ -12,7 +12,7 @@ Field tables live in [Configuration](../reference/configuration.md), and endpoin
 
 1. In Grafana, open **Administration -> Users and access -> Service accounts** and create a dedicated read-only service account (for example `eshu-collector`).
 2. Assign the minimum built-in role **`Viewer`**.
-3. If your Grafana instance enforces fine-grained RBAC that restricts datasources or alerting provisioning beyond `Viewer`, grant read-only permissions covering the eight GET endpoints below.
+3. If your Grafana instance enforces fine-grained RBAC that restricts datasources or alerting provisioning beyond `Viewer`, grant read-only RBAC actions (`dashboards:read`, `folders:read`, `datasources:read`, `alert.rules:read`, `alert.notifications:read`, and `alert.instances:read`) covering the eight GET endpoints below.
 4. Generate a Service Account token (`glsa_...`) and store it in your secret store or environment.
 
 ### Endpoints and HTTP status behavior
