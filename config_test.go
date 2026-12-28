@@ -15,7 +15,7 @@ func testEnv(key string) string {
 	switch key {
 	case "GRAFANA_TOKEN":
 		return "test-token"
-	case CollectorInstanceIDEnv:
+	case InstanceIDEnv:
 		return "collector-grafana"
 	}
 	return ""

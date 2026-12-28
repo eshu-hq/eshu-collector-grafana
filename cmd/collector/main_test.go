@@ -122,7 +122,7 @@ func testGetenv(key string) string {
 	switch key {
 	case "GRAFANA_TOKEN":
 		return "test-token"
-	case collector.CollectorInstanceIDEnv:
+	case collector.InstanceIDEnv:
 		return "collector-grafana"
 	}
 	return ""

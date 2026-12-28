@@ -20,7 +20,7 @@ the job summary, and fails below `COVERAGE_FLOOR` (percent of statements,
 same default in the `Makefile`). The floor starts at the measured baseline
 and may only rise as tests land — never lower it, exclude packages silently,
 or delete assertions to move it. Generated code may be excluded only by an
-explicit, reviewed list. The finish line is 90%.
+explicit, reviewed list. The target is 90%.
 
 ## Lint and size rules
 

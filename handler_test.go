@@ -294,7 +294,7 @@ func TestHandleFailsClosedOnSourceConstruction(t *testing.T) {
 	handler := Handler{
 		Now: func() time.Time { return time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC) },
 		Getenv: func(key string) string {
-			if key == CollectorInstanceIDEnv {
+			if key == InstanceIDEnv {
 				return "collector-grafana"
 			}
 			return ""

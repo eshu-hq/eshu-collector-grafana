@@ -39,6 +39,19 @@ sequenceDiagram
 
 Host requests carry no grant field because host-side admission already authorized the claim. When a grant is absent (the exactly zero grant), `Collect` proceeds under that admission; when any non-zero grant is delivered, `grant.Check` validates it before any HTTP call reaches Grafana and fails closed with `ErrDenied` on any mismatch. This is an explicit trust boundary, not a placeholder: grant issuance, revocation, and the registry admission decision are core host responsibilities, and the core contract defines no grant signature scheme (no authority key, no signing envelope) for a collector to verify. The collector therefore invents no local signing protocol; its edge check is the fail-closed second gate that rejects any delivered grant deviating from the exact producer, version, scope, kind set, schema versions, and expiry core issues.
 
+## Auth and permissions
+
+```mermaid
+flowchart LR
+    Env["token_env (GRAFANA_TOKEN)"] -->|"Bearer glsa_ token"| Client["HTTPClient"]
+    Client -->|"GET only"| API["Grafana API"]
+    API -->|"Viewer / *:read RBAC"| Scope["8 read-only endpoints"]
+    API -->|"401"| Term["terminal auth_denied"]
+    API -->|"403"| Part["partial permission_hidden"]
+```
+
+Only `Authorization: Bearer <token>` is accepted; Basic auth, inline URL credentials, and empty tokens fail before any HTTP request leaves the process.
+
 ## Key vocabulary
 
 - **Claim** — one bounded unit of work from the host, carrying collector instance, scope, and generation identity.
