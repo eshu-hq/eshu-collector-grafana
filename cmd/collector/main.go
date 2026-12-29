@@ -70,7 +70,7 @@ func run(
 ) error {
 	if len(args) > 0 && args[0] == "seed" {
 		if err := runSeed(args[1:], stdout, getenv); err != nil {
-			logBootstrapError(ctx, stderr, getenv, "collector.seed_failed", "seed failed", collector.ReasonInvalidClaim)
+			logBootstrapError(ctx, stderr, getenv, "collector.seed_failed", "seed failed", collector.ReasonSeedFailed)
 			return err
 		}
 		return nil
@@ -195,7 +195,7 @@ func runClaimWithDeps(
 	}
 	payload = append(payload, '\n')
 	if n, wErr := stdout.Write(payload); wErr != nil || n != len(payload) {
-		logBootstrapError(ctx, stderr, getenv, "collector.write_result_failed", "write result failed", collector.ReasonTelemetryInvalid)
+		logBootstrapError(ctx, stderr, getenv, "collector.write_result_failed", "write result failed", collector.ReasonWriteResultFailed)
 		if wErr != nil {
 			return fmt.Errorf("write result: %w", wErr)
 		}
@@ -208,7 +208,7 @@ func logWriteFailure(ctx context.Context, stderr io.Writer, getenv func(string) 
 	if rt != nil {
 		_ = rt.Shutdown(context.WithoutCancel(rtCtx))
 	}
-	logBootstrapError(ctx, stderr, getenv, "collector.write_result_failed", "write result failed", collector.ReasonTelemetryInvalid)
+	logBootstrapError(ctx, stderr, getenv, "collector.write_result_failed", "write result failed", collector.ReasonWriteResultFailed)
 }
 
 // bootstrapTelemetry runs BootstrapCollector for one claim. Telemetry is

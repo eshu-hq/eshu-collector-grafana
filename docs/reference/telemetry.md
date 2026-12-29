@@ -76,8 +76,15 @@ The extracted context is the parent of `grafana.observe` and the
 Every claim emits bounded canonical JSON lines on stderr through
 `rt.Logger`: one `grafana claim handled` line from the handler (state,
 failure class, fact count, duration) and one `collector claim completed`
-summary from the command. Telemetry collection and bootstrap failures log
-their own canonical error lines. The pre-existing bounded `scope_cursor`
+summary from the command. Operational errors log canonical error lines with
+a dedicated closed-set `reason` per `event_name` (`collector.seed_failed` →
+`seed_failed`, `collector.decode_request_failed` → `invalid_json` /
+`oversize_request` / `unsupported_protocol` / `invalid_claim`,
+`collector.telemetry_bootstrap_failed` → `invalid_otlp_config`,
+`collector.telemetry_collect_failed` → `telemetry_collect_failed`,
+`collector.telemetry_invalid` → `telemetry_invalid`, and
+`collector.write_result_failed` → `write_result_failed`) and never echo raw
+error strings or untrusted input. The pre-existing bounded `scope_cursor`
 diagnostic lines (`event: scope_cursor`) remain on stderr unchanged; both
 streams are JSON, and neither ever touches stdout.
 

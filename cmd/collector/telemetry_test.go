@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -208,15 +210,29 @@ func TestRunClaimDecodeFailureLogsCanonically(t *testing.T) {
 	if stdout.Len() != 0 {
 		t.Fatalf("stdout = %q, want empty on decode failure", stdout.String())
 	}
-	found := false
-	for _, line := range strings.Split(strings.TrimSpace(stderr.String()), "\n") {
+	assertStderrEventReason(t, stderr.String(), "collector.decode_request_failed", collector.ReasonInvalidJSON)
+}
+
+func assertStderrEventReason(t *testing.T, stderr, wantEvent, wantReason string) {
+	t.Helper()
+	var matched bool
+	for _, line := range strings.Split(strings.TrimSpace(stderr), "\n") {
+		if line == "" {
+			continue
+		}
 		var entry map[string]any
-		if json.Unmarshal([]byte(line), &entry) == nil && entry["service_name"] == collector.ServiceName {
-			found = true
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("stderr line not JSON %q: %v", line, err)
+		}
+		if entry["service_name"] == collector.ServiceName && entry["event_name"] == wantEvent {
+			if entry["reason"] != wantReason {
+				t.Fatalf("event %q reason = %v, want %q (%s)", wantEvent, entry["reason"], wantReason, line)
+			}
+			matched = true
 		}
 	}
-	if !found {
-		t.Fatalf("stderr missing canonical decode-failure log: %s", stderr.String())
+	if !matched {
+		t.Fatalf("stderr missing canonical event %q with reason %q: %s", wantEvent, wantReason, stderr)
 	}
 }
 
@@ -260,12 +276,7 @@ func TestRunClaimTelemetryFailureIsNonFatal(t *testing.T) {
 	if wire.Telemetry != nil {
 		t.Fatalf("Result.Telemetry = %v, want nil on bootstrap failure", wire.Telemetry)
 	}
-	if !strings.Contains(stderr.String(), "collector.telemetry_bootstrap_failed") {
-		t.Fatalf("stderr missing telemetry_bootstrap_failed: %s", stderr.String())
-	}
-	if !strings.Contains(stderr.String(), collector.ReasonInvalidOTLPConfig) {
-		t.Fatalf("stderr missing bounded reason %s: %s", collector.ReasonInvalidOTLPConfig, stderr.String())
-	}
+	assertStderrEventReason(t, stderr.String(), "collector.telemetry_bootstrap_failed", collector.ReasonInvalidOTLPConfig)
 	assertNoCanary(t, stderr.String(), string(stdoutBytes))
 	if strings.Contains(stderr.String(), "https://") {
 		t.Fatalf("stderr leaks OTLP URL: %s", stderr.String())
@@ -278,18 +289,21 @@ func TestRunClaimTelemetryFailureIsNonFatal(t *testing.T) {
 func TestRunClaimSecretBearingStdinNeverLeaks(t *testing.T) {
 	t.Setenv("TRACEPARENT", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
-	cases := map[string]string{
-		"syntax":         `{"protocol_version":"` + canarySecret + `",}`,
-		"protocol":       `{"protocol_version":"` + canarySecret + `","claim":{"component_id":"x","instance_id":"x","collector_kind":"grafana","source_system":"grafana","scope":{"id":"grafana:prod","kind":"grafana_instance"},"generation_id":"g1"}}`,
-		"collector_kind": `{"protocol_version":"collector-sdk/v1alpha1","claim":{"component_id":"x","instance_id":"x","collector_kind":"` + canarySecret + `","source_system":"grafana","scope":{"id":"grafana:prod","kind":"grafana_instance"},"generation_id":"g1"}}`,
-		"unknown_field":  `{"protocol_version":"collector-sdk/v1alpha1","` + canarySecret + `":1,"claim":{}}`,
-		"oversize":       `{"protocol_version":"collector-sdk/v1alpha1","pad":"` + canarySecret + strings.Repeat("x", 1<<20) + `"}`,
+	cases := map[string]struct {
+		input      string
+		wantReason string
+	}{
+		"syntax":         {`{"protocol_version":"` + canarySecret + `",}`, collector.ReasonInvalidJSON},
+		"protocol":       {`{"protocol_version":"` + canarySecret + `","claim":{"component_id":"x","instance_id":"x","collector_kind":"grafana","source_system":"grafana","scope":{"id":"grafana:prod","kind":"grafana_instance"},"generation_id":"g1"}}`, collector.ReasonUnsupportedProtocol},
+		"collector_kind": {`{"protocol_version":"collector-sdk/v1alpha1","claim":{"component_id":"x","instance_id":"x","collector_kind":"` + canarySecret + `","source_system":"grafana","scope":{"id":"grafana:prod","kind":"grafana_instance"},"generation_id":"g1"}}`, collector.ReasonInvalidClaim},
+		"unknown_field":  {`{"protocol_version":"collector-sdk/v1alpha1","` + canarySecret + `":1,"claim":{}}`, collector.ReasonInvalidJSON},
+		"oversize":       {`{"protocol_version":"collector-sdk/v1alpha1","pad":"` + canarySecret + strings.Repeat("x", 1<<20) + `"}`, collector.ReasonOversizeRequest},
 	}
-	for name, input := range cases {
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			err := runClaimWithDeps(context.Background(), nil,
-				strings.NewReader(input), &stdout, &stderr, testGetenv, fixedNow,
+				strings.NewReader(tc.input), &stdout, &stderr, testGetenv, fixedNow,
 				telemetryDeps{disableGlobalProviders: true})
 			if err == nil {
 				t.Fatal("want decode failure")
@@ -298,16 +312,7 @@ func TestRunClaimSecretBearingStdinNeverLeaks(t *testing.T) {
 				t.Fatalf("stdout = %q, want empty", stdout.String())
 			}
 			assertNoCanary(t, stderr.String(), err.Error())
-			// Every stderr line must be canonical JSON (no plain text).
-			for _, line := range strings.Split(strings.TrimSpace(stderr.String()), "\n") {
-				if line == "" {
-					continue
-				}
-				var entry map[string]any
-				if jErr := json.Unmarshal([]byte(line), &entry); jErr != nil {
-					t.Fatalf("stderr line not JSON %q: %v", line, jErr)
-				}
-			}
+			assertStderrEventReason(t, stderr.String(), "collector.decode_request_failed", tc.wantReason)
 		})
 	}
 }
@@ -372,4 +377,65 @@ func TestRunClaimDropsTelemetryOverCap(t *testing.T) {
 	if collector.MaxResultBytes != 4<<20 {
 		t.Fatalf("MaxResultBytes = %d, want 4<<20", collector.MaxResultBytes)
 	}
+}
+
+type shortWriter struct{}
+
+func (shortWriter) Write(p []byte) (int, error) {
+	if len(p) <= 1 {
+		return 0, nil
+	}
+	return len(p) - 1, nil
+}
+
+// TestBootstrapErrorReasonPerEvent proves seed, decode, write, and marshal
+// failures each emit their dedicated closed-set reason code per event_name.
+func TestBootstrapErrorReasonPerEvent(t *testing.T) {
+	t.Setenv("TRACEPARENT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+
+	t.Run("seed_failed", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if err := run(context.Background(), []string{"seed"}, nil, &stdout, &stderr, testGetenv); err == nil {
+			t.Fatal("run(seed) = nil, want error")
+		}
+		assertStderrEventReason(t, stderr.String(), "collector.seed_failed", collector.ReasonSeedFailed)
+	})
+	t.Run("bad_flag", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if err := runClaimWithDeps(context.Background(), []string{"--bogus"}, strings.NewReader("{}"), &stdout, &stderr, testGetenv, fixedNow, telemetryDeps{disableGlobalProviders: true}); err == nil {
+			t.Fatal("runClaimWithDeps(--bogus) = nil, want error")
+		}
+		assertStderrEventReason(t, stderr.String(), "collector.decode_request_failed", collector.ReasonInvalidClaim)
+	})
+	t.Run("unexpected_arg", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if err := runClaimWithDeps(context.Background(), []string{"extra"}, strings.NewReader("{}"), &stdout, &stderr, testGetenv, fixedNow, telemetryDeps{disableGlobalProviders: true}); err == nil {
+			t.Fatal("runClaimWithDeps(extra) = nil, want error")
+		}
+		assertStderrEventReason(t, stderr.String(), "collector.decode_request_failed", collector.ReasonInvalidClaim)
+	})
+	t.Run("stdout_write_error", func(t *testing.T) {
+		server := stubGrafana(t)
+		var stderr bytes.Buffer
+		err := runClaimWithDeps(context.Background(), nil, bytes.NewReader(telemetryRequest(t, server.URL, nil)), errWriter{}, &stderr, testGetenv, fixedNow, telemetryDeps{disableGlobalProviders: true})
+		if err == nil {
+			t.Fatal("runClaimWithDeps(errWriter) = nil, want error")
+		}
+		assertStderrEventReason(t, stderr.String(), "collector.write_result_failed", collector.ReasonWriteResultFailed)
+	})
+	t.Run("stdout_short_write", func(t *testing.T) {
+		server := stubGrafana(t)
+		var stderr bytes.Buffer
+		err := runClaimWithDeps(context.Background(), nil, bytes.NewReader(telemetryRequest(t, server.URL, nil)), shortWriter{}, &stderr, testGetenv, fixedNow, telemetryDeps{disableGlobalProviders: true})
+		if !errors.Is(err, io.ErrShortWrite) {
+			t.Fatalf("runClaimWithDeps(shortWriter) error = %v, want io.ErrShortWrite", err)
+		}
+		assertStderrEventReason(t, stderr.String(), "collector.write_result_failed", collector.ReasonWriteResultFailed)
+	})
+	t.Run("marshal_write_failure", func(t *testing.T) {
+		var stderr bytes.Buffer
+		logWriteFailure(context.Background(), &stderr, testGetenv, nil, context.Background())
+		assertStderrEventReason(t, stderr.String(), "collector.write_result_failed", collector.ReasonWriteResultFailed)
+	})
 }

@@ -27,8 +27,12 @@ Repo-specific rules for automated contributors. Human-facing docs start at
   `Result.Telemetry`; keep `manifest.yaml`, `collector.MetricsPrefix`, and
   `grafana.MetricsPrefix` in sync.
 - Spans are `grafana.observe` and `grafana.fetch` with closed-set bounded
-  attributes only. Label and attribute values go through
-  `grafana.BoundedLabelValue`.
+  attributes only. Series labels go through `grafana.BoundedProvider`,
+  `grafana.BoundedStatusClass`, and `grafana.BoundedFactKind`; span
+  attributes and log fields go through `collector.BoundedResultState` and
+  `collector.BoundedFailureClass`. `grafana.BoundedLabelValue` is reserved
+  only for non-closed charset guarding, never for closed-set series labels
+  or span attributes.
 - No token, base URL, provider body, or cursor value may reach a fact,
   metric label, span attribute, log field, or error string. Keep the
   redaction and canary tests green without weakening assertions.

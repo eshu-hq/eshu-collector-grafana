@@ -25,9 +25,9 @@ const MaxRequestBytes = 1 << 20
 // newline). Telemetry is dropped before facts are ever truncated.
 const MaxResultBytes int64 = 4 << 20
 
-// Bounded reason codes for request failures. These are the only tokens a
-// caller may log for a ParseRequest error; raw error strings never reach
-// stderr because they can echo untrusted stdin.
+// Bounded reason codes for operational and request failures. These are the
+// only reason tokens callers may log on stderr; raw error strings never reach
+// stderr because they can echo untrusted stdin, URLs, or credentials.
 const (
 	ReasonInvalidJSON          = "invalid_json"
 	ReasonOversizeRequest      = "oversize_request"
@@ -36,6 +36,8 @@ const (
 	ReasonInvalidOTLPConfig    = "invalid_otlp_config"
 	ReasonTelemetryCollectFail = "telemetry_collect_failed"
 	ReasonTelemetryInvalid     = "telemetry_invalid"
+	ReasonWriteResultFailed    = "write_result_failed"
+	ReasonSeedFailed           = "seed_failed"
 )
 
 var (
