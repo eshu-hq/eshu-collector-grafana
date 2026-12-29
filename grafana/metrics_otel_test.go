@@ -62,12 +62,15 @@ func TestOTELMetricsRecorderExportsEverySeries(t *testing.T) {
 	}
 	wg.Wait()
 
+	recorder.RecordFetch("grafana.internal.corp", "success", time.Millisecond)
 	recorder.RecordRateLimited("grafana", 2)
 	recorder.RecordRateLimited("grafana", 0)
 	recorder.RecordFactsEmitted("grafana", map[string]int64{
 		"observability.observed_dashboard": 3,
 		"observability.observed_rule":      1,
 		"bad kind with spaces":             1,
+		"custom.kind":                      1,
+		"glsa_0123456789abcdef":            1,
 		"observability.coverage_warning":   0,
 	})
 	recorder.RecordRedactions("grafana", 2)
@@ -97,10 +100,33 @@ func TestOTELMetricsRecorderExportsEverySeries(t *testing.T) {
 			}
 		}
 	}
+	wantBounds := []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60}
 	for _, h := range tel.Histograms {
 		names[h.Name] = true
 		if !strings.HasPrefix(h.Name, MetricsPrefix) {
 			t.Errorf("histogram %q missing manifest prefix", h.Name)
+		}
+		if h.Name == MetricsPrefix+"fetch_duration_seconds" {
+			if len(h.Bounds) != len(wantBounds) {
+				t.Fatalf("fetch_duration_seconds Bounds = %v, want %v", h.Bounds, wantBounds)
+			}
+			for i := range wantBounds {
+				if h.Bounds[i] != wantBounds[i] {
+					t.Fatalf("fetch_duration_seconds Bounds = %v, want %v", h.Bounds, wantBounds)
+				}
+			}
+		}
+		for key, value := range h.Labels {
+			if value == "grafana.internal.corp" || value == "glsa_0123456789abcdef" || value == "custom.kind" {
+				t.Errorf("histogram %q label %s=%q leaked arbitrary value, want unknown", h.Name, key, value)
+			}
+		}
+	}
+	for _, c := range tel.Counters {
+		for key, value := range c.Labels {
+			if value == "grafana.internal.corp" || value == "glsa_0123456789abcdef" || value == "custom.kind" {
+				t.Errorf("counter %q label %s=%q leaked arbitrary value, want unknown", c.Name, key, value)
+			}
 		}
 	}
 	for _, suffix := range []string{
@@ -116,20 +142,56 @@ func TestOTELMetricsRecorderExportsEverySeries(t *testing.T) {
 	}
 }
 
-// TestBoundedLabelValue proves the label bound fails closed to the fallback.
-func TestBoundedLabelValue(t *testing.T) {
+// TestBoundedClosedSetLabels proves arbitrary [a-z0-9_.-] strings collapse
+// to unknown: only explicit closed-set values survive.
+func TestBoundedClosedSetLabels(t *testing.T) {
 	t.Parallel()
 	for value, want := range map[string]string{
-		"grafana":                        "grafana",
-		"observability.observed_rule":    "observability.observed_rule",
-		"":                               "unknown",
-		"has space":                      "unknown",
-		"UPPER":                          "unknown",
-		strings.Repeat("a", 65):          "unknown",
-		"https://grafana.example.test/x": "unknown",
+		ProviderGrafana:         ProviderGrafana,
+		"grafana.internal.corp": "unknown",
+		"glsa_0123456789abcdef": "unknown",
+		"custom.kind":           "unknown",
+		"":                      "unknown",
+		"has space":             "unknown",
 	} {
-		if got := BoundedLabelValue(value, "unknown"); got != want {
-			t.Errorf("BoundedLabelValue(%q) = %q, want %q", value, got, want)
+		if got := BoundedProvider(value); got != want {
+			t.Errorf("BoundedProvider(%q) = %q, want %q", value, got, want)
 		}
+	}
+	for value, want := range map[string]string{
+		"success":               "success",
+		FailureRetryable:        FailureRetryable,
+		FailureRateLimited:      FailureRateLimited,
+		FailureAuthDenied:       FailureAuthDenied,
+		FailureTerminal:         FailureTerminal,
+		"grafana.internal.corp": "unknown",
+		"glsa_0123456789abcdef": "unknown",
+		"custom.kind":           "unknown",
+		"403":                   "unknown",
+		"":                      "unknown",
+	} {
+		if got := BoundedStatusClass(value); got != want {
+			t.Errorf("BoundedStatusClass(%q) = %q, want %q", value, got, want)
+		}
+	}
+	for value, want := range map[string]string{
+		KindSourceInstance:      KindSourceInstance,
+		KindObservedDashboard:   KindObservedDashboard,
+		KindObservedRule:        KindObservedRule,
+		KindContactPoint:        KindContactPoint,
+		KindActiveAlert:         KindActiveAlert,
+		KindCoverageWarning:     KindCoverageWarning,
+		"grafana.internal.corp": "unknown",
+		"glsa_0123456789abcdef": "unknown",
+		"custom.kind":           "unknown",
+		"":                      "unknown",
+	} {
+		if got := BoundedFactKind(value); got != want {
+			t.Errorf("BoundedFactKind(%q) = %q, want %q", value, got, want)
+		}
+	}
+	// BoundedLabelValue stays as the generic charset guard for non-closed calls.
+	if got := BoundedLabelValue("https://grafana.example.test/x", "unknown"); got != "unknown" {
+		t.Errorf("BoundedLabelValue(url) = %q, want unknown", got)
 	}
 }

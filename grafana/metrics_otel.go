@@ -22,9 +22,10 @@ const MetricsPrefix = "eshu_dp_grafana_"
 // under MetricsPrefix so the command's BootstrapCollector runtime relays
 // live deltas in sdk.Result.Telemetry. ConvertResourceMetrics exports
 // counters and histograms only, so fetch latency is a histogram and every
-// other signal is a counter. Label values pass through BoundedLabelValue,
-// so a hostile provider, status, or kind string can never inject an
-// unbounded or leaky series label; no URL, token, or provider body is ever
+// other signal is a counter. Label values pass through closed-set
+// allowlists (BoundedProvider, BoundedStatusClass, BoundedFactKind), so a
+// hostile provider, status, or kind string can never inject an unbounded
+// or leaky series label; no URL, token, or provider body is ever
 // recorded. The recorder is built per claim with the claim context, so it
 // needs no internal locking beyond the OTEL SDK's own.
 type OTELMetricsRecorder struct {
@@ -54,7 +55,8 @@ func NewOTELMetricsRecorder(meter otelmetric.Meter, ctx context.Context) (*OTELM
 		return nil, fmt.Errorf("grafana: create fetch_total instrument: %w", err)
 	}
 	if r.fetchSeconds, err = meter.Float64Histogram(MetricsPrefix+"fetch_duration_seconds",
-		otelmetric.WithDescription("Grafana provider fetch latency in seconds by provider and status class."), otelmetric.WithUnit("s")); err != nil {
+		otelmetric.WithDescription("Grafana provider fetch latency in seconds by provider and status class."), otelmetric.WithUnit("s"),
+		otelmetric.WithExplicitBucketBoundaries(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60)); err != nil {
 		return nil, fmt.Errorf("grafana: create fetch_duration_seconds instrument: %w", err)
 	}
 	if r.rateLimited, err = meter.Int64Counter(MetricsPrefix+"rate_limited_total",
@@ -82,8 +84,8 @@ func (r *OTELMetricsRecorder) RecordFetch(provider string, statusClass string, l
 		return
 	}
 	attrs := otelmetric.WithAttributes(
-		attribute.String("provider", BoundedLabelValue(provider, "unknown")),
-		attribute.String("status_class", BoundedLabelValue(statusClass, "unknown")),
+		attribute.String("provider", BoundedProvider(provider)),
+		attribute.String("status_class", BoundedStatusClass(statusClass)),
 	)
 	r.fetchTotal.Add(r.ctx, 1, attrs)
 	if latency >= 0 {
@@ -97,7 +99,7 @@ func (r *OTELMetricsRecorder) RecordRateLimited(provider string, count int) {
 		return
 	}
 	r.rateLimited.Add(r.ctx, int64(count), otelmetric.WithAttributes(
-		attribute.String("provider", BoundedLabelValue(provider, "unknown")),
+		attribute.String("provider", BoundedProvider(provider)),
 	))
 }
 
@@ -111,8 +113,8 @@ func (r *OTELMetricsRecorder) RecordFactsEmitted(provider string, counts map[str
 			continue
 		}
 		r.factsEmitted.Add(r.ctx, count, otelmetric.WithAttributes(
-			attribute.String("provider", BoundedLabelValue(provider, "unknown")),
-			attribute.String("kind", BoundedLabelValue(kind, "unknown")),
+			attribute.String("provider", BoundedProvider(provider)),
+			attribute.String("kind", BoundedFactKind(kind)),
 		))
 	}
 }
@@ -123,7 +125,7 @@ func (r *OTELMetricsRecorder) RecordRedactions(provider string, count int) {
 		return
 	}
 	r.redactions.Add(r.ctx, int64(count), otelmetric.WithAttributes(
-		attribute.String("provider", BoundedLabelValue(provider, "unknown")),
+		attribute.String("provider", BoundedProvider(provider)),
 	))
 }
 
@@ -133,14 +135,46 @@ func (r *OTELMetricsRecorder) RecordRetries(provider string, count int) {
 		return
 	}
 	r.retries.Add(r.ctx, int64(count), otelmetric.WithAttributes(
-		attribute.String("provider", BoundedLabelValue(provider, "unknown")),
+		attribute.String("provider", BoundedProvider(provider)),
 	))
+}
+
+// BoundedProvider maps a provider label onto its closed set: only
+// ProviderGrafana survives, everything else records as "unknown".
+func BoundedProvider(value string) string {
+	if strings.TrimSpace(value) == ProviderGrafana {
+		return ProviderGrafana
+	}
+	return "unknown"
+}
+
+// BoundedStatusClass maps a status_class label onto its closed set:
+// "success" plus the four failure classes; anything else is "unknown".
+func BoundedStatusClass(value string) string {
+	switch strings.TrimSpace(value) {
+	case "success", FailureRetryable, FailureRateLimited, FailureAuthDenied, FailureTerminal:
+		return strings.TrimSpace(value)
+	default:
+		return "unknown"
+	}
+}
+
+// BoundedFactKind maps a kind label onto the six emitted fact kinds;
+// anything else records as "unknown".
+func BoundedFactKind(value string) string {
+	switch strings.TrimSpace(value) {
+	case KindSourceInstance, KindObservedDashboard, KindObservedRule, KindContactPoint, KindActiveAlert, KindCoverageWarning:
+		return strings.TrimSpace(value)
+	default:
+		return "unknown"
+	}
 }
 
 // BoundedLabelValue maps a candidate label value onto the bounded token
 // charset the SDK Telemetry validator accepts ([a-z0-9_.-], at most 64
 // bytes). Anything else records as fallback, so an unexpected value can
-// never inject a high-cardinality or leaky series label.
+// never inject a high-cardinality or leaky series label. Closed-set labels
+// use BoundedProvider, BoundedStatusClass, and BoundedFactKind instead.
 func BoundedLabelValue(value, fallback string) string {
 	value = strings.TrimSpace(value)
 	if value == "" || len(value) > 64 {

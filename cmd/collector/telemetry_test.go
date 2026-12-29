@@ -193,9 +193,8 @@ func TestRunClaimExtractsTraceContextFromEnv(t *testing.T) {
 	assertCanonicalStderr(t, stderr.String(), telemetryTraceID)
 }
 
-// TestRunClaimTelemetryFailureIsNonFatal proves a telemetry bootstrap
-// problem never fails the claim: an invalid OTEL endpoint env degrades to a
-// result without telemetry rather than an error. The request still serves.
+// TestRunClaimDecodeFailureLogsCanonically proves malformed stdin fails
+// the command with one canonical JSON stderr line and empty stdout.
 func TestRunClaimDecodeFailureLogsCanonically(t *testing.T) {
 	t.Setenv("TRACEPARENT", "")
 	var stdout, stderr bytes.Buffer
@@ -218,5 +217,159 @@ func TestRunClaimDecodeFailureLogsCanonically(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("stderr missing canonical decode-failure log: %s", stderr.String())
+	}
+}
+
+const canarySecret = "canary-secret-9f8e7d6c5b4a"
+
+func assertNoCanary(t *testing.T, blobs ...string) {
+	t.Helper()
+	for _, b := range blobs {
+		for _, needle := range []string{canarySecret, "grafana.internal.corp", "user:" + canarySecret, canarySecret + "@"} {
+			if strings.Contains(b, needle) {
+				t.Fatalf("canary %q leaked in %q", needle, b)
+			}
+		}
+	}
+}
+
+// TestRunClaimTelemetryFailureIsNonFatal proves a credential-bearing
+// malformed OTEL endpoint degrades to a result without telemetry, never
+// fails the claim, and never leaks the URL or credential.
+func TestRunClaimTelemetryFailureIsNonFatal(t *testing.T) {
+	t.Setenv("TRACEPARENT", "")
+	t.Setenv("TRACESTATE", "")
+	// Host-empty HTTPS URL with userinfo makes resolveOTLP echo the raw
+	// endpoint in its error; our log must keep only the bounded reason.
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://user:"+canarySecret+"@")
+
+	server := stubGrafana(t)
+	var stdout, stderr bytes.Buffer
+	err := runClaimWithDeps(context.Background(), nil,
+		bytes.NewReader(telemetryRequest(t, server.URL, nil)),
+		&stdout, &stderr, testGetenv, fixedNow,
+		telemetryDeps{disableGlobalProviders: true})
+	if err != nil {
+		t.Fatalf("runClaimWithDeps() error = %v, want non-fatal success; stderr=%s", err, stderr.String())
+	}
+	stdoutBytes := stdout.Bytes()
+	wire := decodeStdoutWire(t, bytes.NewBuffer(append([]byte(nil), stdoutBytes...)))
+	if wire.State != sdk.ResultComplete && wire.State != sdk.ResultPartial {
+		t.Fatalf("State = %q, want complete or partial", wire.State)
+	}
+	if wire.Telemetry != nil {
+		t.Fatalf("Result.Telemetry = %v, want nil on bootstrap failure", wire.Telemetry)
+	}
+	if !strings.Contains(stderr.String(), "collector.telemetry_bootstrap_failed") {
+		t.Fatalf("stderr missing telemetry_bootstrap_failed: %s", stderr.String())
+	}
+	if !strings.Contains(stderr.String(), collector.ReasonInvalidOTLPConfig) {
+		t.Fatalf("stderr missing bounded reason %s: %s", collector.ReasonInvalidOTLPConfig, stderr.String())
+	}
+	assertNoCanary(t, stderr.String(), string(stdoutBytes))
+	if strings.Contains(stderr.String(), "https://") {
+		t.Fatalf("stderr leaks OTLP URL: %s", stderr.String())
+	}
+}
+
+// TestRunClaimSecretBearingStdinNeverLeaks proves malformed stdin carrying
+// secrets in protocol, kind, unknown fields, or syntax errors never echoes
+// them to stderr or the returned error string.
+func TestRunClaimSecretBearingStdinNeverLeaks(t *testing.T) {
+	t.Setenv("TRACEPARENT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+	cases := map[string]string{
+		"syntax":         `{"protocol_version":"` + canarySecret + `",}`,
+		"protocol":       `{"protocol_version":"` + canarySecret + `","claim":{"component_id":"x","instance_id":"x","collector_kind":"grafana","source_system":"grafana","scope":{"id":"grafana:prod","kind":"grafana_instance"},"generation_id":"g1"}}`,
+		"collector_kind": `{"protocol_version":"collector-sdk/v1alpha1","claim":{"component_id":"x","instance_id":"x","collector_kind":"` + canarySecret + `","source_system":"grafana","scope":{"id":"grafana:prod","kind":"grafana_instance"},"generation_id":"g1"}}`,
+		"unknown_field":  `{"protocol_version":"collector-sdk/v1alpha1","` + canarySecret + `":1,"claim":{}}`,
+		"oversize":       `{"protocol_version":"collector-sdk/v1alpha1","pad":"` + canarySecret + strings.Repeat("x", 1<<20) + `"}`,
+	}
+	for name, input := range cases {
+		t.Run(name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			err := runClaimWithDeps(context.Background(), nil,
+				strings.NewReader(input), &stdout, &stderr, testGetenv, fixedNow,
+				telemetryDeps{disableGlobalProviders: true})
+			if err == nil {
+				t.Fatal("want decode failure")
+			}
+			if stdout.Len() != 0 {
+				t.Fatalf("stdout = %q, want empty", stdout.String())
+			}
+			assertNoCanary(t, stderr.String(), err.Error())
+			// Every stderr line must be canonical JSON (no plain text).
+			for _, line := range strings.Split(strings.TrimSpace(stderr.String()), "\n") {
+				if line == "" {
+					continue
+				}
+				var entry map[string]any
+				if jErr := json.Unmarshal([]byte(line), &entry); jErr != nil {
+					t.Fatalf("stderr line not JSON %q: %v", line, jErr)
+				}
+			}
+		})
+	}
+}
+
+// TestRunClaimTelemetryExportsAfterContextCancel proves CollectTelemetry and
+// Shutdown use context.WithoutCancel: canceling after Handle still yields
+// live Result.Telemetry.
+func TestRunClaimTelemetryExportsAfterContextCancel(t *testing.T) {
+	t.Setenv("TRACEPARENT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+	server := stubGrafana(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	var stdout, stderr bytes.Buffer
+	err := runClaimWithDeps(ctx, nil,
+		bytes.NewReader(telemetryRequest(t, server.URL, &sdk.TraceContext{Traceparent: telemetryTraceparent})),
+		&stdout, &stderr, testGetenv, fixedNow,
+		telemetryDeps{disableGlobalProviders: true, afterHandle: cancel})
+	if err != nil {
+		t.Fatalf("runClaimWithDeps() error = %v; stderr=%s", err, stderr.String())
+	}
+	wire := decodeStdoutWire(t, &stdout)
+	assertLiveTelemetry(t, wire.Result)
+}
+
+// TestRunClaimDropsTelemetryOverCap proves telemetry is dropped (not facts)
+// when the marshaled result would exceed MaxResultBytes after attaching it.
+func TestRunClaimDropsTelemetryOverCap(t *testing.T) {
+	t.Setenv("TRACEPARENT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+	server := stubGrafana(t)
+	// First measure the no-telemetry size by using a tiny cap that keeps
+	// facts but drops telemetry: cap=1 forces drop, result still written.
+	var stdout, stderr bytes.Buffer
+	err := runClaimWithDeps(context.Background(), nil,
+		bytes.NewReader(telemetryRequest(t, server.URL, nil)),
+		&stdout, &stderr, testGetenv, fixedNow,
+		telemetryDeps{disableGlobalProviders: true, maxResultBytes: 1})
+	if err != nil {
+		t.Fatalf("runClaimWithDeps() error = %v; stderr=%s", err, stderr.String())
+	}
+	wire := decodeStdoutWire(t, bytes.NewBuffer(append([]byte(nil), stdout.Bytes()...)))
+	if wire.Telemetry != nil {
+		t.Fatal("Telemetry should be dropped over cap")
+	}
+	if len(wire.Facts) == 0 {
+		t.Fatal("facts must survive telemetry drop")
+	}
+	if !strings.Contains(stderr.String(), "collector.telemetry_dropped_over_cap") {
+		t.Fatalf("stderr missing telemetry_dropped_over_cap WARN: %s", stderr.String())
+	}
+	// A generous cap keeps telemetry.
+	var stdout2, stderr2 bytes.Buffer
+	err = runClaimWithDeps(context.Background(), nil,
+		bytes.NewReader(telemetryRequest(t, server.URL, nil)),
+		&stdout2, &stderr2, testGetenv, fixedNow,
+		telemetryDeps{disableGlobalProviders: true, maxResultBytes: collector.MaxResultBytes})
+	if err != nil {
+		t.Fatalf("generous cap error = %v; stderr=%s", err, stderr2.String())
+	}
+	wire2 := decodeStdoutWire(t, &stdout2)
+	assertLiveTelemetry(t, wire2.Result)
+	if collector.MaxResultBytes != 4<<20 {
+		t.Fatalf("MaxResultBytes = %d, want 4<<20", collector.MaxResultBytes)
 	}
 }

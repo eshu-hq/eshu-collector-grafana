@@ -21,6 +21,45 @@ import (
 // plus the activation config (no grant), which is far smaller than this.
 const MaxRequestBytes = 1 << 20
 
+// MaxResultBytes caps the stdout result document (including the trailing
+// newline). Telemetry is dropped before facts are ever truncated.
+const MaxResultBytes int64 = 4 << 20
+
+// Bounded reason codes for request failures. These are the only tokens a
+// caller may log for a ParseRequest error; raw error strings never reach
+// stderr because they can echo untrusted stdin.
+const (
+	ReasonInvalidJSON          = "invalid_json"
+	ReasonOversizeRequest      = "oversize_request"
+	ReasonUnsupportedProtocol  = "unsupported_protocol"
+	ReasonInvalidClaim         = "invalid_claim"
+	ReasonInvalidOTLPConfig    = "invalid_otlp_config"
+	ReasonTelemetryCollectFail = "telemetry_collect_failed"
+	ReasonTelemetryInvalid     = "telemetry_invalid"
+)
+
+var (
+	errInvalidJSON         = errors.New(ReasonInvalidJSON)
+	errOversizeRequest     = errors.New(ReasonOversizeRequest)
+	errUnsupportedProtocol = errors.New(ReasonUnsupportedProtocol)
+	errInvalidClaim        = errors.New(ReasonInvalidClaim)
+)
+
+// RequestErrorReason maps a ParseRequest error onto a closed bounded reason
+// code safe to log. Unknown errors map to invalid_json.
+func RequestErrorReason(err error) string {
+	switch {
+	case errors.Is(err, errOversizeRequest):
+		return ReasonOversizeRequest
+	case errors.Is(err, errUnsupportedProtocol):
+		return ReasonUnsupportedProtocol
+	case errors.Is(err, errInvalidClaim):
+		return ReasonInvalidClaim
+	default:
+		return ReasonInvalidJSON
+	}
+}
+
 // Request is the bounded JSON document the extension host writes to stdin.
 // It carries one claim and the activation config together because this
 // satellite keeps no grant registry of its own. The host request carries no
@@ -57,10 +96,10 @@ func (r Request) SDKRequest() sdk.Request {
 func ParseRequest(r io.Reader) (Request, error) {
 	raw, err := io.ReadAll(io.LimitReader(r, MaxRequestBytes+1))
 	if err != nil {
-		return Request{}, fmt.Errorf("read request: %w", err)
+		return Request{}, redactedError{msg: "read request: " + ReasonInvalidJSON, err: errors.Join(errInvalidJSON, err)}
 	}
 	if len(raw) > MaxRequestBytes {
-		return Request{}, fmt.Errorf("request exceeds %d bytes", MaxRequestBytes)
+		return Request{}, redactedError{msg: fmt.Sprintf("request exceeds %d bytes", MaxRequestBytes), err: errOversizeRequest}
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
@@ -70,10 +109,10 @@ func ParseRequest(r io.Reader) (Request, error) {
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return Request{}, errors.New("decode request: trailing JSON value")
+		return Request{}, redactedError{msg: "decode request: trailing JSON value", err: errInvalidJSON}
 	}
 	if err := stdio.RequireProtocol(request.ProtocolVersion, sdk.ProtocolVersionV1Alpha1); err != nil {
-		return Request{}, err
+		return Request{}, redactedError{msg: "unsupported protocol_version", err: errors.Join(errUnsupportedProtocol, err)}
 	}
 	if err := validateRequestClaim(request.Claim); err != nil {
 		return Request{}, err
@@ -93,16 +132,17 @@ func validateRequestClaim(claim sdk.Claim) error {
 	}
 	for field, value := range required {
 		if strings.TrimSpace(value) == "" {
-			return fmt.Errorf("%s is required", field)
+			return redactedError{msg: field + " is required", err: errInvalidClaim}
 		}
 	}
 	if claim.CollectorKind != CollectorKind {
-		return fmt.Errorf("claim.collector_kind %q is not %q", claim.CollectorKind, CollectorKind)
+		return redactedError{msg: "claim.collector_kind is unsupported", err: errInvalidClaim}
 	}
 	return nil
 }
 
 // decodeReason renders a JSON decode failure without quoting the input.
+// Unknown-field and type errors never echo untrusted field names.
 func decodeReason(err error) string {
 	var syntax *json.SyntaxError
 	if errors.As(err, &syntax) {
@@ -110,9 +150,12 @@ func decodeReason(err error) string {
 	}
 	var typ *json.UnmarshalTypeError
 	if errors.As(err, &typ) {
-		return fmt.Sprintf("invalid type for field %q", typ.Field)
+		return "invalid field type"
 	}
-	return strings.TrimSpace(err.Error())
+	if strings.Contains(err.Error(), "unknown field") {
+		return "unknown field"
+	}
+	return ReasonInvalidJSON
 }
 
 // redactedError carries a message that never quotes untrusted input while
@@ -131,5 +174,5 @@ func (e redactedError) Unwrap() error { return e.err }
 
 // decodeFailure reports a JSON decode failure by its redacted reason.
 func decodeFailure(prefix string, err error) error {
-	return redactedError{msg: prefix + ": " + decodeReason(err), err: err}
+	return redactedError{msg: prefix + ": " + decodeReason(err), err: errors.Join(errInvalidJSON, err)}
 }

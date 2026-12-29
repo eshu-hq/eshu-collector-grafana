@@ -37,9 +37,13 @@ the discard path.
 | `eshu_dp_grafana_redactions_total` | counter | `provider` | Metadata-only redactions applied |
 | `eshu_dp_grafana_retries_total` | counter | `provider` | Provider request retries |
 
-Label values pass through `grafana.BoundedLabelValue`, which accepts only
-`[a-z0-9_.-]` up to 64 bytes and records anything else as `unknown`. No
-URL, token, tenant, or provider body can become a series label.
+Label values pass through closed-set allowlists — `provider` is only
+`grafana`, `status_class` is only `success`, `retryable`, `rate_limited`,
+`auth_denied`, or `terminal`, and `kind` is only one of the six emitted
+fact kinds — and record anything else as `unknown`. No URL, token,
+tenant, or provider body can become a series label. The
+`fetch_duration_seconds` histogram uses explicit second boundaries
+(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60).
 
 ## Spans
 
@@ -84,7 +88,8 @@ streams are JSON, and neither ever touches stdout.
 | `TRACEPARENT`, `TRACESTATE` | W3C trace context fallback when the request has no `trace_context` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Enables bounded OTLP span export (SDK `BootstrapCollector`) |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | `grpc` or `http/protobuf` for the OTLP exporter |
-| `OTEL_SERVICE_NAME` and related SDK vars | Honored by the SDK bootstrap resource/env handling; the command sets `service.name` to `eshu-collector-grafana` and `service.version` to the grant/manifest version |
+| `OTEL_EXPORTER_OTLP_INSECURE` | `true` disables TLS for a bare `host:port` OTLP endpoint (an `http://` endpoint is always insecure) |
+| `OTEL_SERVICE_NAME` and related SDK vars | Not used to name this collector: `service.name` (`eshu-collector-grafana`) and `service.version` (grant/manifest version) come from the command's `BootstrapCollector` config, not from `OTEL_SERVICE_NAME` |
 
 ## Redaction guarantees
 

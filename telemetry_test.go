@@ -13,7 +13,9 @@ import (
 	"time"
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/transport"
 	sdkotel "github.com/eshu-hq/eshu-sdk/otel"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
 
@@ -212,6 +214,75 @@ func TestHandlerEmitsLiveTelemetryAndBoundedSpans(t *testing.T) {
 	}
 	if !sawClaimLog {
 		t.Fatalf("stderr missing canonical claim log line: %s", logBuf.String())
+	}
+}
+
+// TestHandlerFailureSpansHaveErrorStatus proves both spans carry
+// codes.Error on a provider-failure path.
+func TestHandlerFailureSpansHaveErrorStatus(t *testing.T) {
+	t.Setenv("TRACEPARENT", "")
+	t.Setenv("TRACESTATE", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+
+	recorder := tracetest.NewSpanRecorder()
+	var logBuf bytes.Buffer
+	req := Request{
+		ProtocolVersion: sdk.ProtocolVersionV1Alpha1,
+		Claim:           testClaim(),
+		Contract:        Contract(),
+		Config:          testConfig(),
+		Grant:           testGrant(),
+		TraceContext:    &sdk.TraceContext{Traceparent: testTraceparent},
+	}
+	ctx, rt, err := sdkotel.BootstrapCollector(context.Background(), sdkotel.CollectorConfig{
+		ServiceName:            ServiceName,
+		LogWriter:              &logBuf,
+		DisableGlobalProviders: true,
+	}, req.SDKRequest())
+	if err != nil {
+		t.Fatalf("BootstrapCollector() error = %v", err)
+	}
+	rt.TracerProvider.RegisterSpanProcessor(recorder)
+	providerErr := transport.NewProviderFailure("grafana", transport.FailureRetryable, false, context.DeadlineExceeded)
+	handler := Handler{
+		Getenv: testEnv,
+		Now:    func() time.Time { return time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC) },
+		NewClient: func(grafana.TargetConfig) (grafana.EvidenceClient, error) {
+			return stubEvidenceClient{err: providerErr}, nil
+		},
+		Meter:  rt.Meter(""),
+		Tracer: rt.Tracer(""),
+		Logger: rt.Logger,
+	}
+	result := handler.Handle(ctx, req)
+	if result.State != sdk.ResultRetryable {
+		t.Fatalf("State = %q, want retryable", result.State)
+	}
+	if err := rt.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown() error = %v", err)
+	}
+	seen := map[string]bool{}
+	for _, span := range recorder.Ended() {
+		seen[span.Name()] = true
+		if span.Status().Code != codes.Error {
+			t.Errorf("span %q status = %v, want codes.Error", span.Name(), span.Status().Code)
+		}
+	}
+	if !seen["grafana.observe"] || !seen["grafana.fetch"] {
+		t.Fatalf("spans seen = %v, want both grafana.observe and grafana.fetch", seen)
+	}
+	// Closed-set helpers collapse arbitrary values.
+	if got := BoundedResultState(sdk.ResultState("grafana.internal.corp")); got != "unknown" {
+		t.Errorf("BoundedResultState(arbitrary) = %q, want unknown", got)
+	}
+	if got := BoundedFailureClass("glsa_0123456789abcdef"); got != "unknown" {
+		t.Errorf("BoundedFailureClass(arbitrary) = %q, want unknown", got)
+	}
+	if got := BoundedFailureClass(""); got != "none" {
+		t.Errorf("BoundedFailureClass(empty) = %q, want none", got)
+	}
+	if got := BoundedFailureClass(FailureGrantDenied); got != FailureGrantDenied {
+		t.Errorf("BoundedFailureClass(grant_denied) = %q, want %q", got, FailureGrantDenied)
 	}
 }
 

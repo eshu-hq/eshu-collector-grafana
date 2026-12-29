@@ -175,6 +175,18 @@ func TestForbiddenEshuModulesDetectsEveryForm(t *testing.T) {
 			goMod: header + "replace (\n\texample.com/a => /src/eshu\n)\n",
 			want:  []string{"/src/eshu"},
 		},
+		"any replace to a versioned module": {
+			goMod: header + "replace example.com/a => example.com/b v1.2.3\n",
+			want:  []string{"example.com/b"},
+		},
+		"any replace of the SDK to another SDK version": {
+			goMod: header + "replace github.com/eshu-hq/eshu-sdk/collector => github.com/eshu-hq/eshu-sdk/collector v9.9.9\n",
+			want:  []string{"github.com/eshu-hq/eshu-sdk/collector"},
+		},
+		"any replace in a block to a versioned module": {
+			goMod: header + "replace (\n\texample.com/a => example.com/b v1.2.3\n)\n",
+			want:  []string{"example.com/b"},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -222,31 +234,59 @@ func isStandardOrRelative(importPath string) bool {
 // forbiddenEshuModules returns every module path or local path in goMod that
 // a standalone collector must not depend on: any github.com/eshu-hq/ path other
 // than this module (self) and the published SDK modules under
-// github.com/eshu-hq/eshu-sdk/, and the target of a replace that points at a
-// local directory. It scans each non-comment field, so a require in a block, a
-// single-line require, an indirect require, a quoted path, and a replace
-// target are all caught.
+// github.com/eshu-hq/eshu-sdk/, and the target of ANY replace directive
+// (go.mod must never carry a replace). It scans each non-comment field, so a
+// require in a block, a single-line require, an indirect require, a quoted
+// path, and a replace target are all caught.
 func forbiddenEshuModules(goMod, self string) []string {
 	const (
 		org = "github.com/eshu-hq/"
 		sdk = "github.com/eshu-hq/eshu-sdk/"
 	)
 	var found []string
+	appendFound := func(v string) {
+		for _, existing := range found {
+			if existing == v {
+				return
+			}
+		}
+		found = append(found, v)
+	}
+	inReplaceBlock := false
 	for _, line := range strings.Split(goMod, "\n") {
 		if before, _, ok := strings.Cut(line, "//"); ok {
 			line = before
 		}
+		trimmed := strings.TrimSpace(line)
 		fields := strings.Fields(line)
+		isReplace := inReplaceBlock || (len(fields) > 0 && fields[0] == "replace")
+		if trimmed == "replace (" || trimmed == "replace(" {
+			inReplaceBlock = true
+			continue
+		}
+		if inReplaceBlock && trimmed == ")" {
+			inReplaceBlock = false
+			continue
+		}
 		for i, field := range fields {
 			field = strings.Trim(field, "\"`")
-			if i > 0 && fields[i-1] == "=>" && (strings.HasPrefix(field, ".") || strings.HasPrefix(field, "/")) {
-				found = append(found, field)
+			if i > 0 && fields[i-1] == "=>" {
+				// Any replace target is forbidden, local or versioned.
+				if isReplace {
+					appendFound(field)
+				}
 				continue
 			}
 			if !strings.HasPrefix(field, org) || field == self || strings.HasPrefix(field, self+"/") || strings.HasPrefix(field, sdk) {
 				continue
 			}
-			found = append(found, field)
+			// The left side of a replace is already covered by its target;
+			// only flag it outside a replace arrow target position handled
+			// above when it is not immediately before "=>".
+			if isReplace && i+1 < len(fields) && fields[i+1] == "=>" {
+				continue
+			}
+			appendFound(field)
 		}
 	}
 	return found

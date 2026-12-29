@@ -153,19 +153,19 @@ func (h Handler) HandleWithCursor(ctx context.Context, request Request) (result 
 	defer func() {
 		failureClass := resultFailureClass(result)
 		span.SetAttributes(
-			attribute.String("state", grafana.BoundedLabelValue(string(result.State), "unknown")),
-			attribute.String("failure_class", grafana.BoundedLabelValue(failureClass, "none")),
+			attribute.String("state", BoundedResultState(result.State)),
+			attribute.String("failure_class", BoundedFailureClass(failureClass)),
 			attribute.Int("fact_count", len(result.Facts)),
 		)
 		if failureClass != "" {
-			span.SetStatus(codes.Error, grafana.BoundedLabelValue(failureClass, "unknown"))
+			span.SetStatus(codes.Error, BoundedFailureClass(failureClass))
 		} else {
 			span.SetStatus(codes.Ok, "")
 		}
 		if h.Logger != nil {
 			h.Logger.InfoContext(ctx, "grafana claim handled",
-				slog.String("state", grafana.BoundedLabelValue(string(result.State), "unknown")),
-				slog.String("failure_class", grafana.BoundedLabelValue(failureClass, "none")),
+				slog.String("state", BoundedResultState(result.State)),
+				slog.String("failure_class", BoundedFailureClass(failureClass)),
 				slog.Int("fact_count", len(result.Facts)),
 				slog.Int("duration_ms", latencyMillis(h.now().Sub(started))),
 			)
@@ -276,6 +276,30 @@ func (h Handler) retryableResult(claim sdk.Claim, started time.Time, class strin
 	result := h.terminalResult(claim, started, class)
 	result.State = sdk.ResultRetryable
 	return result
+}
+
+// BoundedResultState maps a result state onto its closed set; anything
+// else records as "unknown".
+func BoundedResultState(state sdk.ResultState) string {
+	switch state {
+	case sdk.ResultComplete, sdk.ResultPartial, sdk.ResultUnchanged, sdk.ResultRetryable, sdk.ResultTerminal:
+		return string(state)
+	default:
+		return "unknown"
+	}
+}
+
+// BoundedFailureClass maps a failure class onto its closed set: "" is
+// "none", the five known classes survive, anything else is "unknown".
+func BoundedFailureClass(class string) string {
+	switch strings.TrimSpace(class) {
+	case "":
+		return "none"
+	case grafana.FailureRetryable, grafana.FailureRateLimited, grafana.FailureAuthDenied, grafana.FailureTerminal, FailureGrantDenied:
+		return strings.TrimSpace(class)
+	default:
+		return "unknown"
+	}
 }
 
 // resultFailureClass returns the first failure-class status token on the

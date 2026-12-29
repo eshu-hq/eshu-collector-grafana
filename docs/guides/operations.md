@@ -27,8 +27,10 @@ telemetry, documented in the [telemetry reference](../reference/telemetry.md):
 - **Terminal `auth_denied`**: the Grafana token is missing, expired, or
   lacks read scope. Rotate the Service Account token named by `token_env`.
 - **Partial results**: check `observability.coverage_warning` facts and
-  `eshu_dp_grafana_fetch_total{status_class}` for `403`, `429`, or `5xx`
-  pressure on individual endpoints.
+  `eshu_dp_grafana_fetch_total{status_class}` for pressure on individual
+  endpoints. `status_class` is a closed set — `success`, `retryable`,
+  `rate_limited`, `auth_denied`, `terminal`, or `unknown` — never a raw
+  HTTP status code.
 - **Cursor surprises**: grep stderr for `"event":"scope_cursor"`; see the
   cursor contract in [Architecture](../architecture/README.md). An
   `ignored_invalid` line means the host-injected cursor was unusable and
