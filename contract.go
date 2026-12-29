@@ -21,10 +21,13 @@ const (
 	// SourceSystem is the source system name facts carry when the claim
 	// does not name one.
 	SourceSystem = grafana.CollectorKind
+	// ServiceName is the OTEL service.name the command passes to
+	// BootstrapCollector.
+	ServiceName = "eshu-collector-grafana"
 	// MetricsPrefix is the component-owned metric prefix the manifest
 	// declares. Span and counter names keep the in-tree eshu_dp_grafana_*
 	// vocabulary.
-	MetricsPrefix = "eshu_dp_grafana_"
+	MetricsPrefix = grafana.MetricsPrefix
 	// SchemaVersion is the schema version of every emitted Grafana fact.
 	SchemaVersion = grafana.SchemaVersionV1
 	// GrantVersion is the collector artifact version the producer grants

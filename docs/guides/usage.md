@@ -2,7 +2,7 @@
 
 `eshu-collector-grafana` can run as a stdin/stdout collector (`cmd/collector` or container image) or be embedded directly as a Go library. Start with the [quickstart in the root README](../../README.md#quickstart) for a minimal first run; this guide covers Grafana authentication, binary execution, Go wiring, and local verification.
 
-Field tables live in [Configuration](../reference/configuration.md), and endpoint and SDK version details live in [Facts](../reference/facts.md).
+Field tables live in [Configuration](../reference/configuration.md), and endpoint and SDK version details live in [Facts](../reference/facts.md). Live metrics, spans, and logs are documented in [Telemetry](../reference/telemetry.md), with runbook notes in the [operations guide](operations.md).
 
 ## Grafana authentication
 
