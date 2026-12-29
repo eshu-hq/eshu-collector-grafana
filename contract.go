@@ -21,6 +21,9 @@ const (
 	// SourceSystem is the source system name facts carry when the claim
 	// does not name one.
 	SourceSystem = grafana.CollectorKind
+	// ServiceName is the OTEL service.name the command passes to
+	// BootstrapCollector.
+	ServiceName = "eshu-collector-grafana"
 	// MetricsPrefix is the component-owned metric prefix the manifest
 	// declares. Span and counter names keep the in-tree eshu_dp_grafana_*
 	// vocabulary.

@@ -91,6 +91,8 @@ Full field tables live in [the configuration reference](docs/reference/configura
 | Host wiring, auth setup, and test seams | [docs/guides/usage.md](docs/guides/usage.md) |
 | Activation config, env vars, and Go API fields | [docs/reference/configuration.md](docs/reference/configuration.md) |
 | Emitted fact kinds, endpoints, and SDK pins | [docs/reference/facts.md](docs/reference/facts.md) |
+| Live OTEL metrics, spans, logs, and propagation | [docs/reference/telemetry.md](docs/reference/telemetry.md) |
+| Operations and triage | [docs/guides/operations.md](docs/guides/operations.md) |
 | Full docs index | [docs/README.md](docs/README.md) |
 
 Package comments in [`doc.go`](doc.go), [`grafana/doc.go`](grafana/doc.go), and [`grant/doc.go`](grant/doc.go) document each package's contract.

@@ -32,6 +32,22 @@ type Request struct {
 	Contract        sdk.Contract   `json:"contract"`
 	Config          map[string]any `json:"config,omitempty"`
 	Grant           grant.Grant    `json:"grant,omitempty"`
+	// TraceContext carries optional W3C Trace Context headers from the host
+	// span. The command passes it to eshu-sdk/otel BootstrapCollector, which
+	// falls back to TRACEPARENT/TRACESTATE environment variables when absent.
+	TraceContext *sdk.TraceContext `json:"trace_context,omitempty"`
+}
+
+// SDKRequest returns the SDK request view BootstrapCollector consumes. The
+// grant has no SDK counterpart and is deliberately not carried over.
+func (r Request) SDKRequest() sdk.Request {
+	return sdk.Request{
+		ProtocolVersion: r.ProtocolVersion,
+		Claim:           r.Claim,
+		Contract:        r.Contract,
+		Config:          r.Config,
+		TraceContext:    r.TraceContext,
+	}
 }
 
 // ParseRequest decodes and validates one host request. It reads at most
