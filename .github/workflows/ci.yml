@@ -448,7 +448,7 @@ jobs:
 
   ci-complete:
     if: always()
-    needs: [changes, lint, test, race, shell, govulncheck, govulncheck-report, gosec, gosec-sarif, image, docs-check]
+    needs: [changes, docs-check, lint, test, race, shell, govulncheck, govulncheck-report, gosec, gosec-sarif, image]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
