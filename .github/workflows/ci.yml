@@ -433,7 +433,7 @@ jobs:
           set -euo pipefail
           gh run download "$GITHUB_RUN_ID" -n "gosec-${{ github.sha }}" --dir .
       - name: Upload SARIF
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v3
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v3
         with:
           sarif_file: gosec.sarif
 
@@ -441,7 +441,7 @@ jobs:
     name: docs-check
     permissions:
       contents: read
-    uses: eshu-hq/.github/.github/workflows/docs-check.yml@84ec542767d3c917279e78f09f7a8b15092ce055
+    uses: eshu-hq/.github/.github/workflows/docs-check.yml@82d8d31c7601abbacea50d936d2dd2c2a73f6279
     with:
       require-readme: true
       require-agents-md: true
