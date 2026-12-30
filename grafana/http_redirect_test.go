@@ -5,6 +5,7 @@ package grafana
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -63,14 +64,23 @@ func TestDefaultHTTPClientDoesNotFollowRedirects(t *testing.T) {
 				Token:         "grafana-token",
 				ResourceLimit: 50,
 			})
-			if err == nil {
-				t.Fatal("CollectObservedMetadata() error = nil, want redirect surfaced as an error")
+			var httpErr HTTPError
+			if !errors.As(err, &httpErr) {
+				t.Fatalf("CollectObservedMetadata() error = %T (%v), want HTTPError", err, err)
 			}
-			if got := redirectorRequests.Load(); got == 0 {
-				t.Fatal("redirector received 0 requests, want the configured host to be contacted")
+			if httpErr.Provider != ProviderGrafana || httpErr.StatusCode != status {
+				t.Fatalf("CollectObservedMetadata() HTTPError = %+v, want provider=%q status=%d", httpErr, ProviderGrafana, status)
 			}
-			if got := redirectorAuthHeaders.Load(); got == 0 {
-				t.Fatal("redirector received 0 Authorization headers, want bearer token sent to configured host")
+			failure := classifiedProviderFailure(err)
+			if failure.FailureClass() != FailureTerminal || !failure.TerminalFailure() || failure.FailureStatusCode() != status {
+				t.Fatalf("classifiedProviderFailure() = (class=%q, terminal=%v, status=%d), want (%q, true, %d)",
+					failure.FailureClass(), failure.TerminalFailure(), failure.FailureStatusCode(), FailureTerminal, status)
+			}
+			if got := redirectorRequests.Load(); got != 1 {
+				t.Fatalf("redirector received %d requests, want 1", got)
+			}
+			if got := redirectorAuthHeaders.Load(); got != 1 {
+				t.Fatalf("redirector received %d Authorization headers, want 1", got)
 			}
 			if got := targetRequests.Load(); got != 0 {
 				t.Fatalf("redirect target received %d requests, want 0 (redirect must not be followed)", got)

@@ -212,8 +212,9 @@ func defaultClientFactoryWithClock(target TargetConfig, now func() time.Time) (E
 
 func classifiedProviderFailure(err error) ProviderFailure {
 	return transport.ClassifyProviderFailure("grafana", err, transport.StatusPolicy{
-		AuthDeniedClass: transport.FailureAuthDenied,
-		NotFoundClass:   transport.FailureTerminal,
+		AuthDeniedClass:   transport.FailureAuthDenied,
+		NotFoundClass:     transport.FailureTerminal,
+		TerminalRedirects: true,
 	}, transport.FailureRetryable)
 }
 
