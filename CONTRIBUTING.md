@@ -31,10 +31,13 @@ the `lint` lane); split before approaching the limit.
 
 ## What CI runs on your PR
 
-`.github/workflows/ci.yml` picks lanes by changed paths: docs-only PRs run
-no lane, Go changes run `lint`/`test`/`race`, fixture files tests read run
+`.github/workflows/ci.yml` runs `docs-check` unconditionally on every PR,
+push, schedule, and dispatch (enforcing `README.md`, `AGENTS.md`,
+`docs/reference/telemetry.md`, `doc.go`, and markdown links), and picks
+code/image/security lanes by changed paths: docs-only PRs run `docs-check`
+only, Go changes run `lint`/`test`/`race`, fixture files tests read run
 `test`, dependency changes add `govulncheck`, shell scripts run `shell`, and
 anything unclassified (the `misc` catch-all, e.g. `Makefile`) runs
 `lint`/`test`/`race`. Pushes, schedules, and dispatches run every lane.
-`ci-complete` is the only required context — it passes when lanes were
-legitimately skipped.
+`ci-complete` is the only required context — it passes when path-gated lanes
+were legitimately skipped.
