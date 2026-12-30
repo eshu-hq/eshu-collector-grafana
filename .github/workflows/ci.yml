@@ -1,15 +1,17 @@
 # CI gates for eshu-collector-grafana (org gate contract).
 #
-# Frozen job names: changes, lint, test, race, image, shell, govulncheck,
-# govulncheck-report, gosec, gosec-sarif, ci-complete. ci-complete is the
-# ONLY context the main ruleset requires:
-# it fails if a needed lane failed and passes when lanes were legitimately
-# skipped (docs-only PRs). A later move of lane bodies to eshu-hq/.github
-# reusable workflows keeps these names, so branch protection never churns.
+# Frozen job names: changes, docs-check, lint, test, race, image, shell,
+# govulncheck, govulncheck-report, gosec, gosec-sarif, ci-complete.
+# ci-complete is the ONLY context the main ruleset requires:
+# it fails if a needed lane failed and passes when path-gated lanes were
+# legitimately skipped (for example, docs-only PRs run docs-check only). A
+# later move of lane bodies to eshu-hq/.github reusable workflows keeps these
+# names, so branch protection never churns.
 #
-# Path selection happens once, in `changes` (dorny/paths-filter). A PR only
-# pays for lanes its paths can affect:
-#   docs only (*.md, LICENSE) .... no lanes, ci-complete succeeds
+# Path selection for code/image/security lanes happens once, in `changes`
+# (dorny/paths-filter); `docs-check` runs unconditionally on every event. A PR
+# only pays for path-gated lanes its paths can affect:
+#   docs only (*.md, LICENSE) .... docs-check only, ci-complete succeeds
 #   Go sources (**/*.go) .......... lint, test, race (+ coverage artifact)
 #   fixtures (testdata/**, **/*.json|yaml|yml, manifest.yaml,
 #     *.example.*) ................ test only (files tests read; none exist
@@ -435,9 +437,20 @@ jobs:
         with:
           sarif_file: gosec.sarif
 
+  docs-check:
+    name: docs-check
+    permissions:
+      contents: read
+    uses: eshu-hq/.github/.github/workflows/docs-check.yml@84ec542767d3c917279e78f09f7a8b15092ce055
+    with:
+      require-readme: true
+      require-agents-md: true
+      require-telemetry-doc: true
+      require-doc-go: true
+
   ci-complete:
     if: always()
-    needs: [changes, lint, test, race, shell, govulncheck, govulncheck-report, gosec, gosec-sarif, image]
+    needs: [changes, docs-check, lint, test, race, shell, govulncheck, govulncheck-report, gosec, gosec-sarif, image]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
