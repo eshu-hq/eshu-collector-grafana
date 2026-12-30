@@ -13,10 +13,10 @@ import (
 	"testing"
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/scopecursor"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	collector "github.com/eshu-hq/eshu-collector-grafana"
-	"github.com/eshu-hq/eshu-collector-grafana/internal/scopecursor"
 )
 
 const (
@@ -63,10 +63,10 @@ func assertLiveTelemetry(t *testing.T, result sdk.Result) {
 	}
 }
 
-// assertCanonicalStderr proves every stderr line is JSON, at least one line
-// is the canonical telemetrycontract claim line joining the host trace, and
-// no line leaks the token or provider URL. Bounded scope_cursor diagnostic
-// lines (event=scope_cursor) are the only non-canonical lines allowed.
+// assertCanonicalStderr proves every stderr line (including scope_cursor
+// decisions logged via scopecursor.LogDecisionContext) is canonical
+// telemetrycontract JSON joining the host trace, and no line leaks the token
+// or provider URL.
 func assertCanonicalStderr(t *testing.T, stderr string, wantTraceID string) {
 	t.Helper()
 	lines := strings.Split(strings.TrimSpace(stderr), "\n")
@@ -78,9 +78,6 @@ func assertCanonicalStderr(t *testing.T, stderr string, wantTraceID string) {
 		var entry map[string]any
 		if err := json.Unmarshal([]byte(line), &entry); err != nil {
 			t.Fatalf("stderr line is not JSON %q: %v", line, err)
-		}
-		if entry["event"] == "scope_cursor" {
-			continue
 		}
 		if entry["service_name"] != collector.ServiceName {
 			t.Fatalf("stderr entry service_name = %v, want %s (%s)", entry["service_name"], collector.ServiceName, line)

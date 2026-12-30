@@ -11,8 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/eshu-hq/eshu-sdk/collector/scopecursor"
+
 	"github.com/eshu-hq/eshu-collector-grafana/grafana"
-	"github.com/eshu-hq/eshu-collector-grafana/internal/scopecursor"
 )
 
 // activationTargetJSON is the operator shape for one Grafana target.

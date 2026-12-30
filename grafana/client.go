@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -79,6 +80,11 @@ func NewHTTPClient(config HTTPClientConfig) (HTTPClient, error) {
 	if err != nil {
 		return HTTPClient{}, err
 	}
+	// Credentials travel in request headers, so cleartext HTTP is allowed
+	// only to a loopback host (a local test double or a sidecar proxy).
+	if base.Scheme == "http" && !isLoopbackHost(base.Hostname()) {
+		return HTTPClient{}, fmt.Errorf("grafana base_url must use https unless the host is loopback")
+	}
 	if strings.TrimSpace(config.Token) == "" {
 		return HTTPClient{}, fmt.Errorf("grafana token is required")
 	}
@@ -106,6 +112,14 @@ func (c HTTPClient) nowTime() time.Time {
 		return c.now().UTC()
 	}
 	return time.Now().UTC()
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // CollectObservedMetadata fetches folders, dashboards (including bounded

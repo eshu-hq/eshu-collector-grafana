@@ -4,12 +4,13 @@
 package collector
 
 import (
+	"context"
 	"time"
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/scopecursor"
 
 	"github.com/eshu-hq/eshu-collector-grafana/grafana"
-	"github.com/eshu-hq/eshu-collector-grafana/internal/scopecursor"
 )
 
 const (
@@ -61,6 +62,7 @@ type cursorDecision struct {
 // manual_provider_resource) are covered by contentFreshnessHint and remain
 // eligible to advance and short-circuit to unchanged when nothing changed.
 func (h Handler) finishCursor(
+	ctx context.Context,
 	collected sdk.Result,
 	host hostCursor,
 	configFingerprint string,
@@ -68,17 +70,17 @@ func (h Handler) finishCursor(
 	switch collected.State {
 	case sdk.ResultComplete:
 	case sdk.ResultPartial:
-		return h.unconfirmedCursor(collected, host)
+		return h.unconfirmedCursor(ctx, collected, host)
 	default:
 		return collected, nil
 	}
 	hint := collected.Generation.FreshnessHint
 	if hint == "" || hint == CursorUnconfirmedSentinel || configFingerprint == "" || degraded(collected) {
-		return h.unconfirmedCursor(collected, host)
+		return h.unconfirmedCursor(ctx, collected, host)
 	}
 	now := h.now()
 	decision := classifyCursor(host, configFingerprint, now, hint)
-	h.logCursor(host, decision)
+	h.logCursor(ctx, host, decision)
 	if decision.decision == scopecursor.DecisionUnchanged {
 		fullAt, _ := time.Parse(time.RFC3339, host.state.Metadata[scopecursor.MetaFullAt])
 		return unchangedResult(collected), &scopecursor.Update{
@@ -96,26 +98,26 @@ func (h Handler) finishCursor(
 // partial or degraded result. It never copies a stale clean digest into
 // generation.freshness_hint and clears the hint if it matches the stored host
 // cursor or the sentinel itself.
-func (h Handler) unconfirmedCursor(collected sdk.Result, host hostCursor) (sdk.Result, *scopecursor.Update) {
+func (h Handler) unconfirmedCursor(ctx context.Context, collected sdk.Result, host hostCursor) (sdk.Result, *scopecursor.Update) {
 	if collected.Generation.FreshnessHint == CursorUnconfirmedSentinel ||
 		(host.found && host.state.CursorValue != "" && collected.Generation.FreshnessHint == host.state.CursorValue) {
 		collected.Generation.FreshnessHint = ""
 	}
-	h.logCursor(host, cursorDecision{
+	h.logCursor(ctx, host, cursorDecision{
 		decision: scopecursor.DecisionAdvanced,
 		reason:   cursorReasonUnconfirmed,
 	})
 	return collected, &scopecursor.Update{CursorValue: CursorUnconfirmedSentinel}
 }
 
-// logCursor emits one bounded diagnostic per claim. An unusable host cursor was
-// already reported as ignored_invalid when the config was parsed, so it gets no
-// second line.
-func (h Handler) logCursor(host hostCursor, decision cursorDecision) {
+// logCursor emits one bounded diagnostic per claim through h.Logger when wired.
+// An unusable host cursor was already reported as ignored_invalid when the
+// config was parsed, so it gets no second line.
+func (h Handler) logCursor(ctx context.Context, host hostCursor, decision cursorDecision) {
 	if host.invalidReason != "" {
 		return
 	}
-	scopecursor.LogDecision(h.Stderr, decision.decision, decision.reason)
+	scopecursor.LogDecisionContext(ctx, h.Logger, decision.decision, decision.reason)
 }
 
 // classifyCursor compares the fresh digest with the host cursor. A stored

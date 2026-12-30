@@ -15,10 +15,10 @@ import (
 	"time"
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/scopecursor"
 
 	collector "github.com/eshu-hq/eshu-collector-grafana"
 	"github.com/eshu-hq/eshu-collector-grafana/grant"
-	"github.com/eshu-hq/eshu-collector-grafana/internal/scopecursor"
 )
 
 // stubGrafana serves the three provider endpoints the entrypoint reads: one
@@ -477,8 +477,8 @@ func TestRunClaimStaleAfterUnchangedAndDegradedRecoveryThroughTheWire(t *testing
 	if third.Cursor == nil || third.Cursor.Hold || third.Cursor.CursorValue != collector.CursorUnconfirmedSentinel || len(third.Cursor.Metadata) != 0 {
 		t.Fatalf("claim3 cursor = %+v, want grafana-unconfirmed sentinel", third.Cursor)
 	}
-	if !strings.Contains(stderr3, `"cursor_decision":"advanced"`) || !strings.Contains(stderr3, `"reason":"unconfirmed"`) {
-		t.Fatalf("claim3 stderr = %q, want advanced/unconfirmed", stderr3)
+	if !strings.Contains(stderr3, `"cursor_decision":"advanced"`) || !strings.Contains(stderr3, `"reason":"other"`) {
+		t.Fatalf("claim3 stderr = %q, want advanced/other", stderr3)
 	}
 
 	// Claim 4: Grafana recovers to identical clean state; must emit full ResultComplete, not ResultUnchanged.
@@ -487,7 +487,7 @@ func TestRunClaimStaleAfterUnchangedAndDegradedRecoveryThroughTheWire(t *testing
 	if fourth.State != sdk.ResultComplete || len(fourth.Facts) == 0 {
 		t.Fatalf("claim4 state=%q facts=%d, want full complete recovery", fourth.State, len(fourth.Facts))
 	}
-	if !strings.Contains(stderr4, `"cursor_decision":"miss"`) || !strings.Contains(stderr4, `"reason":"unconfirmed"`) {
-		t.Fatalf("claim4 stderr = %q, want miss/unconfirmed", stderr4)
+	if !strings.Contains(stderr4, `"cursor_decision":"miss"`) || !strings.Contains(stderr4, `"reason":"other"`) {
+		t.Fatalf("claim4 stderr = %q, want miss/other", stderr4)
 	}
 }

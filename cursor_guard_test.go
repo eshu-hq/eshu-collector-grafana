@@ -8,14 +8,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/scopecursor"
 
 	"github.com/eshu-hq/eshu-collector-grafana/grafana"
-	"github.com/eshu-hq/eshu-collector-grafana/internal/scopecursor"
 )
 
 func TestGuardAndAgeCapForceFullEmit(t *testing.T) {
@@ -37,7 +38,7 @@ func TestGuardAndAgeCapForceFullEmit(t *testing.T) {
 					c["metadata"].(map[string]any)[scopecursor.MetaConfigFingerprint] = strings.Repeat("0", 64)
 				})
 			},
-			now: cursorNow.Add(time.Hour), want: scopecursor.DecisionMiss, wantReason: "guard_mismatch",
+			now: cursorNow.Add(time.Hour), want: scopecursor.DecisionMiss, wantReason: "other",
 		},
 		{
 			name: "digest version mismatch",
@@ -46,24 +47,24 @@ func TestGuardAndAgeCapForceFullEmit(t *testing.T) {
 					c["metadata"].(map[string]any)[scopecursor.MetaDigestVersion] = "grafana-cursor-v0"
 				})
 			},
-			now: cursorNow.Add(time.Hour), want: scopecursor.DecisionMiss, wantReason: "guard_mismatch",
+			now: cursorNow.Add(time.Hour), want: scopecursor.DecisionMiss, wantReason: "other",
 		},
 		{
 			name: "metadata absent",
 			config: func() map[string]any {
 				return hostCursorConfig(first.update, func(c map[string]any) { delete(c, "metadata") })
 			},
-			now: cursorNow.Add(time.Hour), want: scopecursor.DecisionMiss, wantReason: "guard_mismatch",
+			now: cursorNow.Add(time.Hour), want: scopecursor.DecisionMiss, wantReason: "other",
 		},
 		{
 			name:   "age cap exactly 24h",
 			config: func() map[string]any { return hostCursorConfig(first.update, nil) },
-			now:    cursorNow.Add(24 * time.Hour), want: scopecursor.DecisionBackstopForced, wantReason: "age_cap",
+			now:    cursorNow.Add(24 * time.Hour), want: scopecursor.DecisionBackstopForced, wantReason: "other",
 		},
 		{
 			name:   "age cap exceeded",
 			config: func() map[string]any { return hostCursorConfig(first.update, nil) },
-			now:    cursorNow.Add(48 * time.Hour), want: scopecursor.DecisionBackstopForced, wantReason: "age_cap",
+			now:    cursorNow.Add(48 * time.Hour), want: scopecursor.DecisionBackstopForced, wantReason: "other",
 		},
 		{
 			name: "full_at missing",
@@ -72,7 +73,7 @@ func TestGuardAndAgeCapForceFullEmit(t *testing.T) {
 					delete(c["metadata"].(map[string]any), scopecursor.MetaFullAt)
 				})
 			},
-			now: cursorNow.Add(time.Hour), want: scopecursor.DecisionBackstopForced, wantReason: "age_cap",
+			now: cursorNow.Add(time.Hour), want: scopecursor.DecisionBackstopForced, wantReason: "other",
 		},
 	}
 	for _, c := range cases {
@@ -102,7 +103,7 @@ func TestConfigChangeInvalidatesCursor(t *testing.T) {
 	config := hostCursorConfig(first.update, nil)
 	config["targets"].([]any)[0].(map[string]any)["resource_limit"] = 7
 	run := runCursor(t, stubSnapshot(), config, cursorNow.Add(time.Hour), nil)
-	run.wantDecision(t, scopecursor.DecisionMiss, "guard_mismatch")
+	run.wantDecision(t, scopecursor.DecisionMiss, "other")
 	if run.result.State != sdk.ResultComplete || len(run.result.Facts) == 0 {
 		t.Fatalf("state=%q facts=%d, want a full emit after a config change", run.result.State, len(run.result.Facts))
 	}
@@ -215,7 +216,7 @@ func TestDegradedCollectionAdvancesToUnconfirmedSentinel(t *testing.T) {
 					run.update.ETag != "" || run.update.Serial != "" || run.update.WatermarkAt != "" || len(run.update.Metadata) != 0 {
 					t.Fatalf("cursor = %+v, want exact unconfirmed sentinel advance", run.update)
 				}
-				run.wantDecision(t, scopecursor.DecisionAdvanced, cursorReasonUnconfirmed)
+				run.wantDecision(t, scopecursor.DecisionAdvanced, "other")
 				var top map[string]json.RawMessage
 				if err := json.Unmarshal(run.wire, &top); err != nil {
 					t.Fatalf("decode wire: %v", err)
@@ -411,12 +412,13 @@ func TestEmptyDigestAdvancesToUnconfirmedSentinel(t *testing.T) {
 	t.Parallel()
 
 	var stderr bytes.Buffer
-	handler := Handler{Stderr: &stderr}
-	result, update := handler.finishCursor(sdk.Result{State: sdk.ResultComplete}, hostCursor{}, "fingerprint")
+	handler := Handler{Logger: slog.New(slog.NewJSONHandler(&stderr, nil))}
+	result, update := handler.finishCursor(context.Background(), sdk.Result{State: sdk.ResultComplete}, hostCursor{}, "fingerprint")
 	if result.State != sdk.ResultComplete || update == nil || update.Hold || update.CursorValue != CursorUnconfirmedSentinel {
 		t.Fatalf("state=%q update=%+v, want complete with unconfirmed sentinel", result.State, update)
 	}
 	result, update = handler.finishCursor(
+		context.Background(),
 		sdk.Result{State: sdk.ResultComplete, Generation: sdk.Generation{FreshnessHint: CursorUnconfirmedSentinel}},
 		hostCursor{found: true, state: scopecursor.State{CursorValue: CursorUnconfirmedSentinel}},
 		"fingerprint",
@@ -424,7 +426,7 @@ func TestEmptyDigestAdvancesToUnconfirmedSentinel(t *testing.T) {
 	if result.State != sdk.ResultComplete || result.Generation.FreshnessHint != "" || update == nil || update.CursorValue != CursorUnconfirmedSentinel {
 		t.Fatalf("sentinel hint state=%q hint=%q update=%+v, want cleared hint and unconfirmed sentinel", result.State, result.Generation.FreshnessHint, update)
 	}
-	result, update = handler.finishCursor(sdk.Result{State: sdk.ResultTerminal}, hostCursor{}, "fingerprint")
+	result, update = handler.finishCursor(context.Background(), sdk.Result{State: sdk.ResultTerminal}, hostCursor{}, "fingerprint")
 	if update != nil || result.State != sdk.ResultTerminal {
 		t.Fatalf("terminal state=%q update=%+v, want no cursor", result.State, update)
 	}

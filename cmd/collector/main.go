@@ -32,6 +32,7 @@ import (
 	"time"
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/scopecursor"
 	sdkseed "github.com/eshu-hq/eshu-sdk/collector/seed"
 	sdkotel "github.com/eshu-hq/eshu-sdk/otel"
 	"github.com/eshu-hq/eshu-sdk/runtimecontract/telemetrycontract"
@@ -40,7 +41,6 @@ import (
 
 	collector "github.com/eshu-hq/eshu-collector-grafana"
 	"github.com/eshu-hq/eshu-collector-grafana/grant"
-	"github.com/eshu-hq/eshu-collector-grafana/internal/scopecursor"
 )
 
 // telemetryDeps carries test-only telemetry hooks for runClaimWithDeps. The
@@ -134,7 +134,7 @@ func runClaimWithDeps(
 
 	rtCtx, rt := bootstrapTelemetry(signalCtx, stderr, request, getenv, tdeps)
 
-	handler := collector.Handler{Getenv: getenv, Now: now, Stderr: stderr}
+	handler := collector.Handler{Getenv: getenv, Now: now}
 	if rt != nil {
 		handler.Meter = rt.Meter("")
 		handler.Tracer = rt.Tracer("")

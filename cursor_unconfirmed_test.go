@@ -5,14 +5,16 @@ package collector
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"log/slog"
 	"testing"
 	"time"
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/scopecursor"
 
 	"github.com/eshu-hq/eshu-collector-grafana/grafana"
-	"github.com/eshu-hq/eshu-collector-grafana/internal/scopecursor"
 )
 
 // simulateHostCursorStore mirrors extensionhost/scope_cursor.go:
@@ -151,7 +153,7 @@ func TestCleanDegradedCleanRecoveryNeverReturnsUnchanged(t *testing.T) {
 				claim2.update.ETag != "" || claim2.update.Serial != "" || claim2.update.WatermarkAt != "" || len(claim2.update.Metadata) != 0 {
 				t.Errorf("claim2 cursor = %+v, want exact grafana-unconfirmed advance", claim2.update)
 			}
-			claim2.wantDecision(t, scopecursor.DecisionAdvanced, cursorReasonUnconfirmed)
+			claim2.wantDecision(t, scopecursor.DecisionAdvanced, "other")
 			stored = simulateHostCursorStore(stored, claim2.update)
 
 			// Claim 3: clean A recovers; must emit full facts and NOT ResultUnchanged.
@@ -160,7 +162,7 @@ func TestCleanDegradedCleanRecoveryNeverReturnsUnchanged(t *testing.T) {
 			if claim3.result.State != sdk.ResultComplete || len(claim3.result.Facts) == 0 {
 				t.Fatalf("claim3 state=%q facts=%d, want full complete recovery (not unchanged)", claim3.result.State, len(claim3.result.Facts))
 			}
-			claim3.wantDecision(t, scopecursor.DecisionMiss, cursorReasonUnconfirmed)
+			claim3.wantDecision(t, scopecursor.DecisionMiss, "other")
 			if claim3.update == nil || claim3.update.Hold || claim3.update.CursorValue != claim1.result.Generation.FreshnessHint {
 				t.Fatalf("claim3 cursor = %+v, want re-armed digest(A)", claim3.update)
 			}
@@ -192,7 +194,7 @@ func TestUnconfirmedSentinelNeverMatchesUnchanged(t *testing.T) {
 		if run.update == nil || run.update.Hold || run.update.CursorValue != CursorUnconfirmedSentinel {
 			t.Fatalf("cursor = %+v, want unconfirmed sentinel", run.update)
 		}
-		run.wantDecision(t, scopecursor.DecisionAdvanced, cursorReasonUnconfirmed)
+		run.wantDecision(t, scopecursor.DecisionAdvanced, "other")
 	})
 
 	t.Run("synthetic sentinel with matching guards still forces full emit", func(t *testing.T) {
@@ -204,13 +206,13 @@ func TestUnconfirmedSentinelNeverMatchesUnchanged(t *testing.T) {
 		if run.result.State != sdk.ResultComplete || len(run.result.Facts) == 0 {
 			t.Fatalf("state=%q facts=%d, want full complete emit", run.result.State, len(run.result.Facts))
 		}
-		run.wantDecision(t, scopecursor.DecisionMiss, cursorReasonUnconfirmed)
+		run.wantDecision(t, scopecursor.DecisionMiss, "other")
 	})
 
 	t.Run("degraded finishCursor clears freshness_hint matching prior clean digest", func(t *testing.T) {
 		t.Parallel()
 		var stderr bytes.Buffer
-		handler := Handler{Stderr: &stderr}
+		handler := Handler{Logger: slog.New(slog.NewJSONHandler(&stderr, nil))}
 		staleDigest := first.result.Generation.FreshnessHint
 		collected := sdk.Result{
 			State:      sdk.ResultPartial,
@@ -218,7 +220,7 @@ func TestUnconfirmedSentinelNeverMatchesUnchanged(t *testing.T) {
 			Statuses:   []sdk.Status{{Class: sdk.StatusWarning, Partial: true}},
 		}
 		host := hostCursor{found: true, state: scopecursor.State{CursorValue: staleDigest}}
-		result, update := handler.finishCursor(collected, host, "fingerprint")
+		result, update := handler.finishCursor(context.Background(), collected, host, "fingerprint")
 		if result.Generation.FreshnessHint != "" {
 			t.Fatalf("degraded freshness_hint = %q, want empty instead of stale clean digest", result.Generation.FreshnessHint)
 		}
@@ -300,7 +302,7 @@ func TestInformationalWarningsAdvanceAndShortCircuitUnchanged(t *testing.T) {
 			Reason:        grafana.WarningStale,
 		})
 		claim3 := runCursor(t, changedSnap, staleConfig(claim2.update, 2, t2), t3, nil)
-		claim3.wantDecision(t, scopecursor.DecisionAdvanced, cursorReasonContentChanged)
+		claim3.wantDecision(t, scopecursor.DecisionAdvanced, "other")
 		if claim3.result.State != sdk.ResultComplete || len(claim3.result.Facts) == 0 {
 			t.Fatalf("claim3 state=%q facts=%d, want full emit after stale warning change", claim3.result.State, len(claim3.result.Facts))
 		}
