@@ -84,7 +84,10 @@ func NewHTTPClient(config HTTPClientConfig) (HTTPClient, error) {
 	}
 	client := config.Client
 	if client == nil {
-		client = transport.DefaultHTTPClient(defaultHTTPTimeout)
+		// Refuse redirects so a provider response cannot forward the
+		// Authorization bearer token to a host the operator did not
+		// configure; a 3xx surfaces via handleStatus as an HTTPError.
+		client = transport.NoRedirectHTTPClient(defaultHTTPTimeout)
 	}
 	now := config.Now
 	if now == nil {
