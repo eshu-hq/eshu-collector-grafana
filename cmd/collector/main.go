@@ -32,6 +32,7 @@ import (
 	"time"
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/scopecursor"
 	sdkseed "github.com/eshu-hq/eshu-sdk/collector/seed"
 	sdkotel "github.com/eshu-hq/eshu-sdk/otel"
 	"github.com/eshu-hq/eshu-sdk/runtimecontract/telemetrycontract"
@@ -40,7 +41,6 @@ import (
 
 	collector "github.com/eshu-hq/eshu-collector-grafana"
 	"github.com/eshu-hq/eshu-collector-grafana/grant"
-	"github.com/eshu-hq/eshu-collector-grafana/internal/scopecursor"
 )
 
 // telemetryDeps carries test-only telemetry hooks for runClaimWithDeps. The
@@ -134,12 +134,16 @@ func runClaimWithDeps(
 
 	rtCtx, rt := bootstrapTelemetry(signalCtx, stderr, request, getenv, tdeps)
 
-	handler := collector.Handler{Getenv: getenv, Now: now, Stderr: stderr}
+	handler := collector.Handler{Getenv: getenv, Now: now}
 	if rt != nil {
 		handler.Meter = rt.Meter("")
 		handler.Tracer = rt.Tracer("")
 		handler.Logger = rt.Logger
 		defer func() { _ = rt.Shutdown(context.WithoutCancel(rtCtx)) }()
+	} else {
+		// Preserve canonical stderr logging (including scope_cursor
+		// diagnostics) when non-fatal OTEL bootstrap fails.
+		handler.Logger = fallbackLogger(stderr)
 	}
 	result, cursor := handler.HandleWithCursor(rtCtx, request)
 	if tdeps.afterHandle != nil {
@@ -273,16 +277,23 @@ func logSummary(ctx context.Context, logger *slog.Logger, result sdk.Result) {
 	logger.InfoContext(ctx, "collector claim completed", attrs...)
 }
 
+func fallbackLogger(stderr io.Writer) *slog.Logger {
+	b, bErr := telemetrycontract.NewBootstrap(collector.ServiceName)
+	if bErr != nil {
+		return nil
+	}
+	return telemetrycontract.NewLoggerWithWriter(b, "collector", "collector", stderr)
+}
+
 // logBootstrapError logs one canonical JSON error with a closed bounded
 // reason code only; raw errors, URLs, and untrusted input never reach it.
 // Trace context is read through the injectable getenv, not the process env.
 func logBootstrapError(ctx context.Context, stderr io.Writer, getenv func(string) string, event, msg, reason string) {
-	b, bErr := telemetrycontract.NewBootstrap(collector.ServiceName)
-	if bErr != nil {
+	logger := fallbackLogger(stderr)
+	if logger == nil {
 		return
 	}
 	tracedCtx := extractTraceFromGetenv(ctx, getenv)
-	logger := telemetrycontract.NewLoggerWithWriter(b, "collector", "collector", stderr)
 	logger.ErrorContext(tracedCtx, msg,
 		telemetrycontract.EventAttr(event),
 		slog.String("reason", reason),

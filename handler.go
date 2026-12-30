@@ -6,12 +6,12 @@ package collector
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"strings"
 	"time"
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/scopecursor"
 	"github.com/eshu-hq/eshu-sdk/collector/transport"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -21,7 +21,6 @@ import (
 
 	"github.com/eshu-hq/eshu-collector-grafana/grafana"
 	"github.com/eshu-hq/eshu-collector-grafana/grant"
-	"github.com/eshu-hq/eshu-collector-grafana/internal/scopecursor"
 )
 
 // FailureGrantDenied marks a claim terminal-failed for lack of a usable
@@ -54,10 +53,6 @@ type Handler struct {
 	Now func() time.Time
 	// NewClient builds the evidence client; nil selects the HTTP client.
 	NewClient grafana.ClientFactory
-	// Stderr receives one bounded structured scope_cursor diagnostic line per
-	// cursor decision (or ignored_invalid when an injected host_scope_cursor
-	// is unusable); nil disables the line.
-	Stderr io.Writer
 	// Meter, when set, records the eshu_dp_grafana_* instruments on live OTEL
 	// instruments (grafana.NewOTELMetricsRecorder) so the command relays them
 	// in sdk.Result.Telemetry. Nil keeps DiscardMetrics. Recorder creation
@@ -69,9 +64,10 @@ type Handler struct {
 	// selects a no-op tracer.
 	Tracer trace.Tracer
 	// Logger, when set, receives one bounded canonical claim log line per
-	// HandleWithCursor call (state, failure class, counts). The command
-	// passes the BootstrapCollector Logger, which writes JSON to stderr so
-	// stdout stays pure JSON. Nil disables Handler-level logging.
+	// HandleWithCursor call (state, failure class, counts) and one bounded
+	// scope_cursor decision record via scopecursor.LogDecisionContext. The
+	// command passes the BootstrapCollector Logger, which writes JSON to
+	// stderr so stdout stays pure JSON. Nil disables Handler-level logging.
 	Logger *slog.Logger
 }
 
@@ -179,7 +175,7 @@ func (h Handler) HandleWithCursor(ctx context.Context, request Request) (result 
 	settings, host, err := parseSettings(request.Config, claim.Scope.ID, h.getenv)
 	if host.invalidReason != "" {
 		// An unusable cursor is ignored: collection stays full and re-arms it.
-		scopecursor.LogDecision(h.Stderr, scopecursor.DecisionIgnoredInvalid, host.invalidReason)
+		scopecursor.LogDecisionContext(ctx, h.Logger, scopecursor.DecisionIgnoredInvalid, host.invalidReason)
 	}
 	if err != nil {
 		// A claim naming a scope the config no longer carries is likely
@@ -234,7 +230,7 @@ func (h Handler) HandleWithCursor(ctx context.Context, request Request) (result 
 	if err != nil {
 		return h.collectErrorResult(claim, started, err), nil
 	}
-	return h.finishCursor(collected, host, grafana.TargetConfigFingerprint(*target, instanceID))
+	return h.finishCursor(ctx, collected, host, grafana.TargetConfigFingerprint(*target, instanceID))
 }
 
 // collectErrorResult maps a Collect failure onto the host retry contract. A

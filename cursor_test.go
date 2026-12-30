@@ -7,14 +7,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/scopecursor"
 
 	"github.com/eshu-hq/eshu-collector-grafana/grafana"
-	"github.com/eshu-hq/eshu-collector-grafana/internal/scopecursor"
 )
 
 var cursorNow = time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
@@ -47,7 +48,7 @@ func runCursor(
 		NewClient: func(grafana.TargetConfig) (grafana.EvidenceClient, error) {
 			return client, nil
 		},
-		Stderr: &stderr,
+		Logger: slog.New(slog.NewJSONHandler(&stderr, nil)),
 	}
 	result, update := handler.HandleWithCursor(context.Background(), Request{
 		ProtocolVersion: sdk.ProtocolVersionV1Alpha1,
@@ -65,9 +66,18 @@ func runCursor(
 		if line == "" {
 			continue
 		}
-		var record map[string]string
-		if err := json.Unmarshal([]byte(line), &record); err != nil {
+		var raw map[string]any
+		if err := json.Unmarshal([]byte(line), &raw); err != nil {
 			t.Fatalf("stderr line %q is not JSON: %v", line, err)
+		}
+		if raw["event"] != "scope_cursor" {
+			continue
+		}
+		record := map[string]string{}
+		for _, key := range []string{"event", "cursor_decision", "reason"} {
+			if value, ok := raw[key].(string); ok {
+				record[key] = value
+			}
 		}
 		run.decisions = append(run.decisions, record)
 	}
@@ -219,7 +229,7 @@ func TestContentChangeForcesFullEmit(t *testing.T) {
 			snap := base()
 			mutate(&snap)
 			run := runCursor(t, snap, hostCursorConfig(first.update, nil), cursorNow.Add(time.Hour), nil)
-			run.wantDecision(t, scopecursor.DecisionAdvanced, "content_changed")
+			run.wantDecision(t, scopecursor.DecisionAdvanced, "other")
 			if run.result.State != sdk.ResultComplete || len(run.result.Facts) == 0 {
 				t.Fatalf("state=%q facts=%d, want a full complete emit", run.result.State, len(run.result.Facts))
 			}

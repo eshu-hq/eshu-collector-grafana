@@ -7,14 +7,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/scopecursor"
 
 	"github.com/eshu-hq/eshu-collector-grafana/grafana"
-	"github.com/eshu-hq/eshu-collector-grafana/internal/scopecursor"
 )
 
 // hostCursorCases are the host_scope_cursor values the host may inject. None of
@@ -64,7 +65,7 @@ func handleJSON(t *testing.T, config map[string]any, stderr *bytes.Buffer) []byt
 		},
 	}
 	if stderr != nil {
-		handler.Stderr = stderr
+		handler.Logger = slog.New(slog.NewJSONHandler(stderr, nil))
 	}
 	result := handler.Handle(context.Background(), Request{
 		ProtocolVersion: sdk.ProtocolVersionV1Alpha1,
@@ -114,28 +115,41 @@ func TestHandleToleratesNonMatchingHostScopeCursorWithByteIdenticalOutput(t *tes
 			if _, present := top["cursor"]; present {
 				t.Fatal(`output carries a top-level "cursor" field, want none`)
 			}
+			if strings.Contains(stderr.String(), "xxxx") {
+				t.Fatalf("stderr echoes cursor bytes: %q", stderr.String())
+			}
+			var cursorLines []string
+			var cursorRecords []map[string]any
+			for _, line := range strings.Split(strings.TrimSpace(stderr.String()), "\n") {
+				if line == "" {
+					continue
+				}
+				var record map[string]any
+				if err := json.Unmarshal([]byte(line), &record); err != nil {
+					t.Fatalf("stderr line %q is not JSON: %v", line, err)
+				}
+				if record["event"] == "scope_cursor" {
+					cursorLines = append(cursorLines, line)
+					cursorRecords = append(cursorRecords, record)
+				}
+			}
 			if tc.wantReason == "" {
 				// A usable (or null) cursor is a guard miss here: at most one
 				// bounded "miss" diagnostic, never an ignored_invalid.
-				if line := strings.TrimSpace(stderr.String()); line != "" &&
-					(strings.Count(line, "\n") != 0 || !strings.Contains(line, `"cursor_decision":"miss"`)) {
-					t.Fatalf("stderr = %q, want at most one miss diagnostic for a usable or absent cursor", stderr.String())
+				if len(cursorRecords) > 1 || (len(cursorRecords) == 1 && cursorRecords[0]["cursor_decision"] != "miss") {
+					t.Fatalf("stderr scope_cursor records = %v, want at most one miss diagnostic for a usable or absent cursor", cursorRecords)
 				}
 				return
 			}
-			line := strings.TrimSpace(stderr.String())
-			if strings.Count(line, "\n") != 0 || line == "" {
-				t.Fatalf("stderr = %q, want exactly one diagnostic line", stderr.String())
+			if len(cursorRecords) != 1 {
+				t.Fatalf("stderr scope_cursor records = %v, want exactly one diagnostic line", cursorRecords)
 			}
-			var record map[string]string
-			if err := json.Unmarshal([]byte(line), &record); err != nil {
-				t.Fatalf("stderr line %q is not JSON: %v", line, err)
-			}
+			record := cursorRecords[0]
 			if record["event"] != "scope_cursor" || record["cursor_decision"] != "ignored_invalid" || record["reason"] != tc.wantReason {
 				t.Fatalf("stderr record = %v, want ignored_invalid/%s", record, tc.wantReason)
 			}
-			if len(line) > 256 || strings.Contains(line, "xxxx") {
-				t.Fatalf("stderr line is not bounded or echoes cursor bytes (len %d)", len(line))
+			if len(cursorLines[0]) > 256 {
+				t.Fatalf("stderr line is not bounded (len %d): %s", len(cursorLines[0]), cursorLines[0])
 			}
 		})
 	}

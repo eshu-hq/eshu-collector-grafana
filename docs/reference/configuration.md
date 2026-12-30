@@ -30,18 +30,20 @@ Cursor metadata on a clean advance carries only `config_fingerprint`, `digest_ve
 
 Informational domain-only warnings (`stale` from `stale_after` and `manual_provider_resource` from `observed_only_hint`) emitted during a complete, non-partial scan are covered by `contentFreshnessHint` and are **not** treated as collection degradation: targets with `stale_after` still advance and reach `unchanged` when nothing changes, while any change in stale or manual-resource warnings moves the digest and triggers a full emit. Every other warning kind (`permission_hidden`, `rate_limited`, `unsupported`, `partial`, `truncated`, or any missing/unrecognized `warning_kind`), any `partial` or `failure` status, or any status warning/count not strictly accounted for by those informational warning facts fails closed as degraded.
 
-On any committed `partial` result or degraded `complete` result (or missing/unusable digest), the collector does **not** emit `{"hold": true}`: because both `partial` and degraded `complete` commits overwrite `ingestion_scopes.active_generation_id`, holding the prior clean digest in `collector_scope_cursors` would let a subsequent clean recovery match the stale digest and return `unchanged`, stranding the graph on degraded evidence for up to 24h. Instead, the collector emits an explicit unconfirmed sentinel advance (`{"cursor_value": "grafana-unconfirmed"}` with `hold: false` and `etag`, `serial`, `watermark_at`, and `metadata` omitted) and never copies a stale clean digest into `generation.freshness_hint`. A stored `grafana-unconfirmed` cursor can never match a subsequent claim as `unchanged` (even if the next claim is also degraded): the next clean claim misses with reason `unconfirmed`, emits in full, and re-arms the cursor.
+On any committed `partial` result or degraded `complete` result (or missing/unusable digest), the collector does **not** emit `{"hold": true}`: because both `partial` and degraded `complete` commits overwrite `ingestion_scopes.active_generation_id`, holding the prior clean digest in `collector_scope_cursors` would let a subsequent clean recovery match the stale digest and return `unchanged`, stranding the graph on degraded evidence for up to 24h. Instead, the collector emits an explicit unconfirmed sentinel advance (`{"cursor_value": "grafana-unconfirmed"}` with `hold: false` and `etag`, `serial`, `watermark_at`, and `metadata` omitted) and never copies a stale clean digest into `generation.freshness_hint`. A stored `grafana-unconfirmed` cursor can never match a subsequent claim as `unchanged` (even if the next claim is also degraded): the next clean claim misses with stderr reason `"other"` (logical reason `unconfirmed`), emits in full, and re-arms the cursor.
 
-| Collection outcome | Result | `cursor` | stderr `cursor_decision` |
+| Collection outcome | Result | `cursor` | stderr `cursor_decision` (and `reason`) |
 | --- | --- | --- | --- |
-| Clean (or informational `stale` / `manual_provider_resource` warnings only); no usable cursor | `complete`, full facts | advance to the digest | `miss` |
-| Clean; prior stored cursor is `grafana-unconfirmed` | `complete`, full facts | advance to the digest | `miss` (`unconfirmed`) |
-| Clean; guards differ | `complete`, full facts | advance | `miss` (`guard_mismatch`) |
-| Clean; `full_at` missing or at least 24h old | `complete`, full facts | advance, `full_at` reset | `backstop_forced` (`age_cap`) |
-| Clean; digest differs (dashboard, rule, contact point, alert, or informational warning changed, added, or deleted) | `complete`, full facts | advance | `advanced` (`content_changed`) |
-| Clean; digest, guards, and age cap all match | `unchanged`, zero facts, one `progress` status | preserved, original `full_at` kept | `unchanged` |
-| `partial`, truncated read, API/coverage-loss or unrecognized/unrepresented warning, or unusable digest | `partial` or `complete` with facts | `{"cursor_value": "grafana-unconfirmed"}` (sentinel advance, no metadata) | `advanced` (`unconfirmed`) (or `ignored_invalid` if the injected cursor was malformed) |
-| `retryable` or `terminal` | failure result | never emitted | none (or `ignored_invalid` if an injected `host_scope_cursor` was malformed before the failure) |
+| Clean (or informational `stale` / `manual_provider_resource` warnings only); no usable cursor | `complete`, full facts | advance to the digest | `miss` (omitted) |
+| Clean; prior stored cursor is `grafana-unconfirmed` | `complete`, full facts | advance to the digest | `miss` (`other`) |
+| Clean; guards differ | `complete`, full facts | advance | `miss` (`other`) |
+| Clean; `full_at` missing or at least 24h old | `complete`, full facts | advance, `full_at` reset | `backstop_forced` (`other`) |
+| Clean; digest differs (dashboard, rule, contact point, alert, or informational warning changed, added, or deleted) | `complete`, full facts | advance | `advanced` (`other`) |
+| Clean; digest, guards, and age cap all match | `unchanged`, zero facts, one `progress` status | preserved, original `full_at` kept | `unchanged` (omitted) |
+| `partial`, truncated read, API/coverage-loss or unrecognized/unrepresented warning, or unusable digest | `partial` or `complete` with facts | `{"cursor_value": "grafana-unconfirmed"}` (sentinel advance, no metadata) | `advanced` (`other`) (or `ignored_invalid` with its `InvalidReason*` token if the injected cursor was malformed) |
+| `retryable` or `terminal` | failure result | never emitted | none (or `ignored_invalid` with its `InvalidReason*` token if an injected `host_scope_cursor` was malformed before the failure) |
+
+Under `eshu-sdk/collector/scopecursor` `v0.6.0`, `scopecursor.LogDecisionContext` preserves only the SDK `InvalidReason*` tokens (`not_object`, `decode_failed`, `bounds_exceeded`, `invalid_timestamp`, `invalid_metadata`) on `scope_cursor` stderr records; all non-`InvalidReason*` cursor reasons (`unconfirmed`, `guard_mismatch`, `age_cap`, `content_changed`) normalize to `"other"`.
 
 Active alerts and informational warnings are part of the digest, so a scope with firing or pending alerts or changing staleness changes digest and collects in full; the 24-hour age cap bounds how long an unchanged result can stand in for a full emit.
 
@@ -52,7 +54,7 @@ Active alerts and informational warnings are part of the digest, so a scope with
 | `provider` | string | `"grafana"` | Must be empty or `"grafana"`; any other value fails validation. |
 | `scope_id` | string | required | Scope identifier matched against `claim.scope.id`. Must be unique across enabled targets. Unconfigured claim scopes return a retryable failure. |
 | `instance_id` | string | required | Recorded as the fact source instance ID. Keep stable to preserve fact keys. |
-| `base_url` | string | required | Grafana origin URL (trailing slashes trimmed; userinfo rejected). |
+| `base_url` | string | required | Grafana origin URL (trailing slashes trimmed; userinfo rejected). Requires `https://` for all non-loopback hosts; `http://` is permitted only for loopback hosts (`localhost`, `127.0.0.0/8`, `::1`, e.g., local development or a loopback sidecar proxy). |
 | `token_env` | string | required | Name of the environment variable holding the Grafana Bearer token (for example `GRAFANA_TOKEN`). |
 | `resource_limit` | int | `100` | Maximum records per resource class (`0` uses `100`; maximum `10000`). Exceeding the cap emits a `truncated` coverage warning and `partial` result. |
 | `max_search_pages` | int | `10` | Maximum `/api/search` pages fetched per target (`0` uses `10`; maximum `100`). Exhausting the cap emits a `truncated` warning. |
@@ -81,7 +83,7 @@ Scope and instance IDs are part of stable fact keys; keep them unchanged for the
 | `Provider` | Empty or `"grafana"`. |
 | `ScopeID` | Required. Unique across enabled targets; unmatched claim scopes return a retryable failure. |
 | `InstanceID` | Required. Recorded as the fact source instance. |
-| `BaseURL` | Required. Grafana origin URL. Trailing slashes are trimmed; embedded userinfo is rejected. |
+| `BaseURL` | Required. Grafana origin URL (trailing slashes trimmed; embedded userinfo rejected). Requires `https://` for all non-loopback hosts; `http://` is permitted only for loopback hosts (`localhost`, `127.0.0.0/8`, `::1`). |
 | `Token` | Required. The resolved Bearer token string (not an env var name). Empty tokens fail validation. |
 | `ResourceLimit` | Per-class record cap (`0` -> `100`, max `10000`). |
 | `MaxSearchPages` | `/api/search` page cap (`0` -> `10`, max `100`). |

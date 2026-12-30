@@ -84,9 +84,10 @@ a dedicated closed-set `reason` per `event_name` (`collector.seed_failed` →
 `collector.telemetry_collect_failed` → `telemetry_collect_failed`,
 `collector.telemetry_invalid` → `telemetry_invalid`, and
 `collector.write_result_failed` → `write_result_failed`) and never echo raw
-error strings or untrusted input. The pre-existing bounded `scope_cursor`
-diagnostic lines (`event: scope_cursor`) remain on stderr unchanged; both
-streams are JSON, and neither ever touches stdout.
+error strings or untrusted input. Bounded `scope_cursor` diagnostic lines
+(`event: scope_cursor`) are also emitted through `rt.Logger` via
+`scopecursor.LogDecisionContext` as canonical JSON on stderr, never touching
+stdout.
 
 ## Environment variables
 

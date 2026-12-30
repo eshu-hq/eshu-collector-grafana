@@ -13,10 +13,10 @@ import (
 	"testing"
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/scopecursor"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	collector "github.com/eshu-hq/eshu-collector-grafana"
-	"github.com/eshu-hq/eshu-collector-grafana/internal/scopecursor"
 )
 
 const (
@@ -63,10 +63,10 @@ func assertLiveTelemetry(t *testing.T, result sdk.Result) {
 	}
 }
 
-// assertCanonicalStderr proves every stderr line is JSON, at least one line
-// is the canonical telemetrycontract claim line joining the host trace, and
-// no line leaks the token or provider URL. Bounded scope_cursor diagnostic
-// lines (event=scope_cursor) are the only non-canonical lines allowed.
+// assertCanonicalStderr proves every stderr line (including scope_cursor
+// decisions logged via scopecursor.LogDecisionContext) is canonical
+// telemetrycontract JSON joining the host trace, and no line leaks the token
+// or provider URL.
 func assertCanonicalStderr(t *testing.T, stderr string, wantTraceID string) {
 	t.Helper()
 	lines := strings.Split(strings.TrimSpace(stderr), "\n")
@@ -78,9 +78,6 @@ func assertCanonicalStderr(t *testing.T, stderr string, wantTraceID string) {
 		var entry map[string]any
 		if err := json.Unmarshal([]byte(line), &entry); err != nil {
 			t.Fatalf("stderr line is not JSON %q: %v", line, err)
-		}
-		if entry["event"] == "scope_cursor" {
-			continue
 		}
 		if entry["service_name"] != collector.ServiceName {
 			t.Fatalf("stderr entry service_name = %v, want %s (%s)", entry["service_name"], collector.ServiceName, line)
@@ -277,10 +274,28 @@ func TestRunClaimTelemetryFailureIsNonFatal(t *testing.T) {
 		t.Fatalf("Result.Telemetry = %v, want nil on bootstrap failure", wire.Telemetry)
 	}
 	assertStderrEventReason(t, stderr.String(), "collector.telemetry_bootstrap_failed", collector.ReasonInvalidOTLPConfig)
+	assertStderrScopeCursorDecision(t, stderr.String(), string(scopecursor.DecisionMiss))
 	assertNoCanary(t, stderr.String(), string(stdoutBytes))
 	if strings.Contains(stderr.String(), "https://") {
 		t.Fatalf("stderr leaks OTLP URL: %s", stderr.String())
 	}
+}
+
+func assertStderrScopeCursorDecision(t *testing.T, stderr, wantDecision string) {
+	t.Helper()
+	for _, line := range strings.Split(strings.TrimSpace(stderr), "\n") {
+		if line == "" {
+			continue
+		}
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("stderr line not JSON %q: %v", line, err)
+		}
+		if entry["service_name"] == collector.ServiceName && entry["event"] == "scope_cursor" && entry["cursor_decision"] == wantDecision {
+			return
+		}
+	}
+	t.Fatalf("stderr missing canonical scope_cursor decision %q: %s", wantDecision, stderr)
 }
 
 // TestRunClaimSecretBearingStdinNeverLeaks proves malformed stdin carrying
