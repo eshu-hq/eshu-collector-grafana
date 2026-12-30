@@ -29,7 +29,11 @@ const (
 	CursorUnconfirmedSentinel = "grafana-unconfirmed"
 )
 
-// Closed reason tokens carried on scope_cursor stderr diagnostics.
+// Closed reason tokens passed to scopecursor.LogDecisionContext.
+// Under eshu-sdk/collector/scopecursor v0.6.0, LogDecisionContext preserves
+// only the SDK InvalidReason* tokens on scope_cursor stderr records and
+// normalizes all non-InvalidReason* cursor reasons (including these four)
+// to "other".
 const (
 	cursorReasonGuardMismatch  = "guard_mismatch"
 	cursorReasonAgeCap         = "age_cap"

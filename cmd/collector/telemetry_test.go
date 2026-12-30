@@ -274,10 +274,28 @@ func TestRunClaimTelemetryFailureIsNonFatal(t *testing.T) {
 		t.Fatalf("Result.Telemetry = %v, want nil on bootstrap failure", wire.Telemetry)
 	}
 	assertStderrEventReason(t, stderr.String(), "collector.telemetry_bootstrap_failed", collector.ReasonInvalidOTLPConfig)
+	assertStderrScopeCursorDecision(t, stderr.String(), string(scopecursor.DecisionMiss))
 	assertNoCanary(t, stderr.String(), string(stdoutBytes))
 	if strings.Contains(stderr.String(), "https://") {
 		t.Fatalf("stderr leaks OTLP URL: %s", stderr.String())
 	}
+}
+
+func assertStderrScopeCursorDecision(t *testing.T, stderr, wantDecision string) {
+	t.Helper()
+	for _, line := range strings.Split(strings.TrimSpace(stderr), "\n") {
+		if line == "" {
+			continue
+		}
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("stderr line not JSON %q: %v", line, err)
+		}
+		if entry["service_name"] == collector.ServiceName && entry["event"] == "scope_cursor" && entry["cursor_decision"] == wantDecision {
+			return
+		}
+	}
+	t.Fatalf("stderr missing canonical scope_cursor decision %q: %s", wantDecision, stderr)
 }
 
 // TestRunClaimSecretBearingStdinNeverLeaks proves malformed stdin carrying

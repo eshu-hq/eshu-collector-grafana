@@ -22,6 +22,15 @@ telemetry, documented in the [telemetry reference](../reference/telemetry.md):
   covers the provider read. Set `OTEL_EXPORTER_OTLP_ENDPOINT` to export;
   export is bounded at 500 ms and never fails a claim.
 
+## Transport security (HTTPS rollout)
+
+`base_url` requires `https://` for all non-loopback hosts. Cleartext `http://`
+is permitted only for loopback hosts (`localhost`, `127.0.0.0/8`, `::1`), such
+as local development or a loopback TLS-terminating sidecar proxy. Before
+upgrading an existing deployment that points at a non-loopback `http://`
+endpoint, switch `targets[].base_url` to `https://` (or route through a
+loopback sidecar proxy) so client construction does not fail closed.
+
 ## Triage
 
 - **Terminal `auth_denied`**: the Grafana token is missing, expired, or
