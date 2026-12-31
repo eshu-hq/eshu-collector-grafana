@@ -92,6 +92,12 @@ func TestQueryExtractionAndSanitizationEdgeCases(t *testing.T) {
 	if out := sanitizeURL(""); out != "" {
 		t.Errorf("sanitizeURL(empty) = %q, want empty", out)
 	}
+	if out := sanitizeURL("user:pass@grafana.test/d/abc"); out != "" {
+		t.Errorf("sanitizeURL(opaque userinfo) = %q, want empty", out)
+	}
+	if out := sanitizeURL("//user:pass@grafana.test/d/abc"); out != "" {
+		t.Errorf("sanitizeURL(protocol-relative userinfo) = %q, want empty", out)
+	}
 	base, _ := url.Parse("https://user:pass@grafana.test/root?x=1#f")
 	if out := sanitizeURLWithBase("/d/abc?token=1#top", base); out != "https://grafana.test/d/abc" {
 		t.Errorf("sanitizeURLWithBase() = %q, want https://grafana.test/d/abc", out)

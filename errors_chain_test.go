@@ -24,8 +24,14 @@ func TestParseRequestDecodeErrorKeepsCauseWithoutQuotingInput(t *testing.T) {
 	if !errors.As(err, &syntax) {
 		t.Fatalf("errors.As(%v, *json.SyntaxError) = false, want the decoder cause", err)
 	}
-	if !strings.HasPrefix(err.Error(), "decode request: invalid JSON at offset") {
-		t.Fatalf("error = %q, want the redacted decode reason", err)
+	if err.Error() != "decode request: malformed JSON" {
+		t.Fatalf("error = %q, want %q", err.Error(), "decode request: malformed JSON")
+	}
+	if got := decodeFailure("decode request", &json.UnmarshalTypeError{Value: "string", Field: "CANARY_SECRET_FIELD"}); got.Error() != "decode request: field has the wrong type" || strings.Contains(got.Error(), "CANARY_SECRET_FIELD") {
+		t.Fatalf("decodeFailure(UnmarshalTypeError) = %q, want closed-set type reason", got.Error())
+	}
+	if got := decodeFailure("decode request", errors.New("CANARY_RAW_ERR")); got.Error() != "decode request: malformed JSON" || strings.Contains(got.Error(), "CANARY_RAW_ERR") {
+		t.Fatalf("decodeFailure(raw error) = %q, want closed-set malformed JSON reason", got.Error())
 	}
 }
 

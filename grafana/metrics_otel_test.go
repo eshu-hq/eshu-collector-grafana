@@ -20,15 +20,15 @@ import (
 func TestOTELMetricsRecorderExportsEverySeries(t *testing.T) {
 	t.Parallel()
 
-	if _, err := NewOTELMetricsRecorder(nil, context.Background()); err == nil {
+	if _, err := NewOTELMetricsRecorder(nil); err == nil {
 		t.Fatal("NewOTELMetricsRecorder(nil) should error")
 	}
 	var nilRecorder *OTELMetricsRecorder
-	nilRecorder.RecordFetch("grafana", "success", time.Millisecond)
-	nilRecorder.RecordRateLimited("grafana", 1)
-	nilRecorder.RecordFactsEmitted("grafana", map[string]int64{"k": 1})
-	nilRecorder.RecordRedactions("grafana", 1)
-	nilRecorder.RecordRetries("grafana", 1)
+	nilRecorder.RecordFetch(context.Background(), "grafana", "success", time.Millisecond)
+	nilRecorder.RecordRateLimited(context.Background(), "grafana", 1)
+	nilRecorder.RecordFactsEmitted(context.Background(), "grafana", map[string]int64{"k": 1})
+	nilRecorder.RecordRedactions(context.Background(), "grafana", 1)
+	nilRecorder.RecordRetries(context.Background(), "grafana", 1)
 
 	var logBuf bytes.Buffer
 	ctx, rt, err := sdkotel.BootstrapCollector(context.Background(), sdkotel.CollectorConfig{
@@ -41,13 +41,9 @@ func TestOTELMetricsRecorderExportsEverySeries(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = rt.Shutdown(context.Background()) })
 
-	recorder, err := NewOTELMetricsRecorder(rt.Meter(""), ctx)
+	recorder, err := NewOTELMetricsRecorder(rt.Meter(""))
 	if err != nil {
 		t.Fatalf("NewOTELMetricsRecorder() error = %v", err)
-	}
-	var nilCtxRecorder *OTELMetricsRecorder
-	if nilCtxRecorder, err = NewOTELMetricsRecorder(rt.Meter(""), nil); err != nil || nilCtxRecorder == nil {
-		t.Fatalf("NewOTELMetricsRecorder(nil ctx) = %v, %v", nilCtxRecorder, err)
 	}
 
 	var wg sync.WaitGroup
@@ -55,17 +51,18 @@ func TestOTELMetricsRecorderExportsEverySeries(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			recorder.RecordFetch("grafana", "success", 25*time.Millisecond)
-			recorder.RecordFetch("grafana", "rate_limited", -time.Millisecond)
-			recorder.RecordFetch("hostile provider with spaces", "weird status!", time.Millisecond)
+			recorder.RecordFetch(ctx, "grafana", "success", 25*time.Millisecond)
+			recorder.RecordFetch(ctx, "grafana", "rate_limited", -time.Millisecond)
+			recorder.RecordFetch(ctx, "hostile provider with spaces", "weird status!", time.Millisecond)
 		}()
 	}
 	wg.Wait()
 
-	recorder.RecordFetch("grafana.internal.corp", "success", time.Millisecond)
-	recorder.RecordRateLimited("grafana", 2)
-	recorder.RecordRateLimited("grafana", 0)
-	recorder.RecordFactsEmitted("grafana", map[string]int64{
+	var nilCtx context.Context
+	recorder.RecordFetch(nilCtx, "grafana.internal.corp", "success", time.Millisecond)
+	recorder.RecordRateLimited(ctx, "grafana", 2)
+	recorder.RecordRateLimited(ctx, "grafana", 0)
+	recorder.RecordFactsEmitted(ctx, "grafana", map[string]int64{
 		"observability.observed_dashboard": 3,
 		"observability.observed_rule":      1,
 		"bad kind with spaces":             1,
@@ -73,10 +70,10 @@ func TestOTELMetricsRecorderExportsEverySeries(t *testing.T) {
 		"glsa_0123456789abcdef":            1,
 		"observability.coverage_warning":   0,
 	})
-	recorder.RecordRedactions("grafana", 2)
-	recorder.RecordRedactions("grafana", -1)
-	recorder.RecordRetries("grafana", 1)
-	recorder.RecordRetries("grafana", 0)
+	recorder.RecordRedactions(ctx, "grafana", 2)
+	recorder.RecordRedactions(ctx, "grafana", -1)
+	recorder.RecordRetries(ctx, "grafana", 1)
+	recorder.RecordRetries(ctx, "grafana", 0)
 
 	tel, err := rt.CollectTelemetry(ctx)
 	if err != nil {

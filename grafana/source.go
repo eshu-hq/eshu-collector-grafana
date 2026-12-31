@@ -129,9 +129,9 @@ func (s *ClaimedSource) Collect(
 	result, err := target.client.CollectObservedMetadata(ctx, target.config)
 	if err != nil {
 		failure := classifiedProviderFailure(err)
-		s.recordFetch(target.config, failure.FailureClass(), startedAt)
-		s.recordRateLimit(target.config, failure)
-		s.recordRetries(target.config, result.Stats.Retries)
+		s.recordFetch(ctx, target.config, failure.FailureClass(), startedAt)
+		s.recordRateLimit(ctx, target.config, failure)
+		s.recordRetries(ctx, target.config, result.Stats.Retries)
 		return collector.Result{}, failure
 	}
 
@@ -147,11 +147,11 @@ func (s *ClaimedSource) Collect(
 	if err != nil {
 		return collector.Result{}, fmt.Errorf("compute grafana freshness hint: %w", err)
 	}
-	s.recordFacts(target.config, facts)
-	s.recordRedactions(target.config, result.Stats.Redactions)
-	s.recordRateLimits(target.config, result.Stats.RateLimits)
-	s.recordRetries(target.config, result.Stats.Retries)
-	s.recordFetch(target.config, "success", startedAt)
+	s.recordFacts(ctx, target.config, facts)
+	s.recordRedactions(ctx, target.config, result.Stats.Redactions)
+	s.recordRateLimits(ctx, target.config, result.Stats.RateLimits)
+	s.recordRetries(ctx, target.config, result.Stats.Retries)
+	s.recordFetch(ctx, target.config, "success", startedAt)
 	return s.result(claim, observedAt, freshnessHint, result.Stats, len(result.Warnings), facts), nil
 }
 

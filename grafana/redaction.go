@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/eshu-hq/eshu-sdk/collector/redact"
+	"github.com/eshu-hq/eshu-sdk/collector/urlredact"
 )
 
 const (
@@ -120,20 +121,22 @@ func firstNonBlank(values ...string) string {
 	return ""
 }
 
-// sanitizeURL strips credentials (userinfo), query strings, and fragments from
-// a URL and rejects unsafe schemes.
+// sanitizeURL strips credentials (userinfo), query strings, and fragments via
+// urlredact.SanitizeURL and enforces Grafana's stricter scheme allowlist and
+// full query-string removal.
 func sanitizeURL(raw string) string {
 	return sanitizeURLWithBase(raw, nil)
 }
 
-// sanitizeURLWithBase resolves a relative path against base (when provided) and
-// strips credentials (userinfo), query strings, and fragments.
+// sanitizeURLWithBase delegates base credential and fragment redaction to
+// urlredact.SanitizeURL, resolves a relative path against base (when provided),
+// rejects unsafe schemes, and strips all remaining query parameters.
 func sanitizeURLWithBase(raw string, base *url.URL) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
+	sanitized := urlredact.SanitizeURL(raw)
+	if sanitized == "" {
 		return ""
 	}
-	parsed, err := url.Parse(trimmed)
+	parsed, err := url.Parse(sanitized)
 	if err != nil {
 		return ""
 	}
@@ -157,11 +160,7 @@ func sanitizeURLWithBase(raw string, base *url.URL) string {
 	parsed.Fragment = ""
 	parsed.RawFragment = ""
 	parsed.Opaque = ""
-	out := parsed.String()
-	if out == "" {
-		return ""
-	}
-	return out
+	return parsed.String()
 }
 
 func isSensitiveKey(key string) bool {

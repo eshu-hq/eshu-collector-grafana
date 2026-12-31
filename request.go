@@ -143,23 +143,6 @@ func validateRequestClaim(claim sdk.Claim) error {
 	return nil
 }
 
-// decodeReason renders a JSON decode failure without quoting the input.
-// Unknown-field and type errors never echo untrusted field names.
-func decodeReason(err error) string {
-	var syntax *json.SyntaxError
-	if errors.As(err, &syntax) {
-		return fmt.Sprintf("invalid JSON at offset %d", syntax.Offset)
-	}
-	var typ *json.UnmarshalTypeError
-	if errors.As(err, &typ) {
-		return "invalid field type"
-	}
-	if strings.Contains(err.Error(), "unknown field") {
-		return "unknown field"
-	}
-	return ReasonInvalidJSON
-}
-
 // redactedError carries a message that never quotes untrusted input while
 // keeping the underlying cause on the chain, so callers can still match
 // *json.SyntaxError, *time.ParseError, and similar types with errors.As.
@@ -176,5 +159,5 @@ func (e redactedError) Unwrap() error { return e.err }
 
 // decodeFailure reports a JSON decode failure by its redacted reason.
 func decodeFailure(prefix string, err error) error {
-	return redactedError{msg: prefix + ": " + decodeReason(err), err: errors.Join(errInvalidJSON, err)}
+	return redactedError{msg: prefix + ": " + stdio.DecodeReason(err), err: errors.Join(errInvalidJSON, err)}
 }

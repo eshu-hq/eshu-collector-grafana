@@ -80,11 +80,11 @@ func (h Handler) tracer() trace.Tracer {
 
 // metricsRecorder returns the live OTEL recorder when a Meter is bound and
 // the no-op recorder otherwise. Binding is non-fatal by design.
-func (h Handler) metricsRecorder(ctx context.Context) grafana.MetricsRecorder {
+func (h Handler) metricsRecorder() grafana.MetricsRecorder {
 	if h.Meter == nil {
 		return grafana.DiscardMetrics()
 	}
-	recorder, err := grafana.NewOTELMetricsRecorder(h.Meter, ctx)
+	recorder, err := grafana.NewOTELMetricsRecorder(h.Meter)
 	if err != nil {
 		return grafana.DiscardMetrics()
 	}
@@ -211,7 +211,7 @@ func (h Handler) HandleWithCursor(ctx context.Context, request Request) (result 
 		Targets:             settings.Targets,
 		ClientFactory:       h.newClient,
 		Now:                 h.Now,
-		Metrics:             h.metricsRecorder(ctx),
+		Metrics:             h.metricsRecorder(),
 	})
 	if err != nil {
 		return h.terminalResult(claim, started, grafana.FailureTerminal), nil
