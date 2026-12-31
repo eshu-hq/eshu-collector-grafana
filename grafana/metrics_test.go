@@ -4,6 +4,7 @@
 package grafana
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -34,23 +35,23 @@ type recordingMetrics struct {
 	retries     []recordedCount
 }
 
-func (r *recordingMetrics) RecordFetch(provider string, statusClass string, _ time.Duration) {
+func (r *recordingMetrics) RecordFetch(_ context.Context, provider string, statusClass string, _ time.Duration) {
 	r.fetches = append(r.fetches, recordedFetch{provider: provider, statusClass: statusClass})
 }
 
-func (r *recordingMetrics) RecordRateLimited(provider string, count int) {
+func (r *recordingMetrics) RecordRateLimited(_ context.Context, provider string, count int) {
 	r.rateLimited = append(r.rateLimited, recordedCount{provider: provider, count: count})
 }
 
-func (r *recordingMetrics) RecordFactsEmitted(provider string, counts map[string]int64) {
+func (r *recordingMetrics) RecordFactsEmitted(_ context.Context, provider string, counts map[string]int64) {
 	r.facts = append(r.facts, recordedFacts{provider: provider, counts: counts})
 }
 
-func (r *recordingMetrics) RecordRedactions(provider string, count int) {
+func (r *recordingMetrics) RecordRedactions(_ context.Context, provider string, count int) {
 	r.redactions = append(r.redactions, recordedCount{provider: provider, count: count})
 }
 
-func (r *recordingMetrics) RecordRetries(provider string, count int) {
+func (r *recordingMetrics) RecordRetries(_ context.Context, provider string, count int) {
 	r.retries = append(r.retries, recordedCount{provider: provider, count: count})
 }
 
@@ -75,11 +76,12 @@ func TestDiscardMetricsAcceptsEverySignal(t *testing.T) {
 	if recorder == nil {
 		t.Fatal("DiscardMetrics() = nil, want the no-op recorder")
 	}
-	recorder.RecordFetch("grafana", "success", time.Millisecond)
-	recorder.RecordRateLimited("grafana", 1)
-	recorder.RecordFactsEmitted("grafana", map[string]int64{KindObservedDashboard: 2})
-	recorder.RecordRedactions("grafana", 1)
-	recorder.RecordRetries("grafana", 1)
+	ctx := context.Background()
+	recorder.RecordFetch(ctx, "grafana", "success", time.Millisecond)
+	recorder.RecordRateLimited(ctx, "grafana", 1)
+	recorder.RecordFactsEmitted(ctx, "grafana", map[string]int64{KindObservedDashboard: 2})
+	recorder.RecordRedactions(ctx, "grafana", 1)
+	recorder.RecordRetries(ctx, "grafana", 1)
 }
 
 func TestMetricsSelectorFallsBackToDiscard(t *testing.T) {
@@ -103,7 +105,7 @@ func TestRecordFetchForwardsProviderAndStatus(t *testing.T) {
 
 	recorder := &recordingMetrics{}
 	source := metricsSource(recorder)
-	source.recordFetch(metricsTarget(), "success", time.Now().Add(-time.Millisecond))
+	source.recordFetch(context.Background(), metricsTarget(), "success", time.Now().Add(-time.Millisecond))
 	if len(recorder.fetches) != 1 {
 		t.Fatalf("len(fetches) = %d, want 1", len(recorder.fetches))
 	}
@@ -123,11 +125,12 @@ func TestRecordRateLimitOnlyFiresWhenThrottled(t *testing.T) {
 
 	recorder := &recordingMetrics{}
 	source := metricsSource(recorder)
-	source.recordRateLimit(metricsTarget(), transient)
+	ctx := context.Background()
+	source.recordRateLimit(ctx, metricsTarget(), transient)
 	if len(recorder.rateLimited) != 0 {
 		t.Fatalf("transient failure recorded %d rate-limit signals, want 0", len(recorder.rateLimited))
 	}
-	source.recordRateLimit(metricsTarget(), throttled)
+	source.recordRateLimit(ctx, metricsTarget(), throttled)
 	if len(recorder.rateLimited) != 1 || recorder.rateLimited[0].count != 1 {
 		t.Fatalf("rateLimited = %+v, want one signal with count 1", recorder.rateLimited)
 	}
@@ -138,21 +141,22 @@ func TestRecordGuardsDropNonPositiveCounts(t *testing.T) {
 
 	recorder := &recordingMetrics{}
 	source := metricsSource(recorder)
+	ctx := context.Background()
 	target := metricsTarget()
-	source.recordRateLimits(target, 0)
-	source.recordRateLimits(target, -1)
-	source.recordRedactions(target, 0)
-	source.recordRedactions(target, -2)
-	source.recordRetries(target, 0)
-	source.recordRetries(target, -3)
-	source.recordFacts(target, nil)
+	source.recordRateLimits(ctx, target, 0)
+	source.recordRateLimits(ctx, target, -1)
+	source.recordRedactions(ctx, target, 0)
+	source.recordRedactions(ctx, target, -2)
+	source.recordRetries(ctx, target, 0)
+	source.recordRetries(ctx, target, -3)
+	source.recordFacts(ctx, target, nil)
 	if len(recorder.rateLimited) != 0 || len(recorder.redactions) != 0 || len(recorder.retries) != 0 || len(recorder.facts) != 0 {
 		t.Fatalf("guarded recorders emitted signals: %+v", recorder)
 	}
 
-	source.recordRateLimits(target, 2)
-	source.recordRedactions(target, 3)
-	source.recordRetries(target, 4)
+	source.recordRateLimits(ctx, target, 2)
+	source.recordRedactions(ctx, target, 3)
+	source.recordRetries(ctx, target, 4)
 	if len(recorder.rateLimited) != 1 || recorder.rateLimited[0].count != 2 {
 		t.Errorf("rateLimited = %+v, want one signal with count 2", recorder.rateLimited)
 	}
@@ -169,7 +173,7 @@ func TestRecordFactsAggregatesCountsByKind(t *testing.T) {
 
 	recorder := &recordingMetrics{}
 	source := metricsSource(recorder)
-	source.recordFacts(metricsTarget(), []emittedFact{
+	source.recordFacts(context.Background(), metricsTarget(), []emittedFact{
 		{Kind: KindObservedDashboard},
 		{Kind: KindObservedDashboard},
 		{Kind: KindObservedRule},
