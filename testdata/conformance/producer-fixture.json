@@ -1,0 +1,582 @@
+{
+  "claim": {
+    "attempt": 1,
+    "collector_kind": "grafana",
+    "component_id": "dev.eshu.collector.grafana",
+    "config_handle": "conformance-config-1",
+    "deadline": "2026-07-01T17:00:00Z",
+    "fencing_token": "fence-1",
+    "generation_id": "canonical-generation-e90278e8634d5e0c",
+    "instance_id": "collector-grafana",
+    "scope": {
+      "id": "grafana:prod",
+      "kind": "grafana_instance"
+    },
+    "source_run_id": "conformance-run-1",
+    "source_system": "grafana",
+    "work_item_id": "conformance-work-1"
+  },
+  "facts": [
+    {
+      "kind": "observability.active_alert",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "active_at": "2026-07-01T15:50:00Z",
+        "alert_uid": "fp-alert-1",
+        "annotations": {
+          "runbook_url": "https://runbooks.example.test/checkout-5xx",
+          "summary": "Checkout 5xx rate above 1%"
+        },
+        "collector_instance_id": "collector-grafana",
+        "fingerprint": "fp-alert-1",
+        "generation_id": "grafana:conformance-gen-1",
+        "group_name": "Operations",
+        "labels": {
+          "alertname": "High Error Rate",
+          "grafana_folder": "Operations",
+          "namespace": "prod",
+          "service": "checkout",
+          "severity": "critical"
+        },
+        "observed_at": "2026-07-01T16:00:00Z",
+        "provenance": {
+          "provider": "grafana",
+          "scope_id": "grafana:prod",
+          "source_instance_id": "grafana-prod"
+        },
+        "provider": "grafana",
+        "redaction_state": "none",
+        "redaction_version": "observability-live-grafana-v1",
+        "rule_name": "High Error Rate",
+        "rule_uid": "rule-high-err",
+        "sanitized_generator_url": "https://grafana.example.test/alerting/grafana/rule-high-err/view",
+        "scope_id": "grafana:prod",
+        "severity": "critical",
+        "source_instance_id": "grafana-prod",
+        "state": "firing",
+        "updated_at": "2026-07-01T15:59:00Z"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "observability.active_alert:grafana:conformance-gen-1:6df676d4b7084a28fd198e9a3d9f5dbb77b150f34d6c383eb4ae21dfd8436f09",
+        "generation_id": "canonical-generation-e90278e8634d5e0c",
+        "record_id": "fp-alert-1",
+        "scope_id": "grafana:prod",
+        "source_system": "grafana",
+        "uri": "https://grafana.example.test"
+      },
+      "stable_key": "observability.active_alert:grafana:conformance-gen-1:6df676d4b7084a28fd198e9a3d9f5dbb77b150f34d6c383eb4ae21dfd8436f09"
+    },
+    {
+      "kind": "observability.contact_point",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "collector_instance_id": "collector-grafana",
+        "contact_point_uid": "cp-pd-1",
+        "contact_settings_redacted": true,
+        "disable_resolve_message": false,
+        "generation_id": "grafana:conformance-gen-1",
+        "integration_type": "pagerduty",
+        "is_default": false,
+        "name": "payments-pagerduty",
+        "observed_at": "2026-07-01T16:00:00Z",
+        "provenance": {
+          "provider": "grafana",
+          "scope_id": "grafana:prod",
+          "source_instance_id": "grafana-prod"
+        },
+        "provider": "grafana",
+        "redaction_state": "applied",
+        "redaction_version": "observability-live-grafana-v1",
+        "route_matchers": {
+          "service": "checkout"
+        },
+        "routes": [
+          {
+            "continue": true,
+            "group_by": [
+              "alertname",
+              "service"
+            ],
+            "matchers": [
+              "service=checkout",
+              "severity=~critical|high"
+            ],
+            "receiver": "payments-pagerduty"
+          }
+        ],
+        "scope_id": "grafana:prod",
+        "source_instance_id": "grafana-prod",
+        "target_identifier": "payments-api",
+        "updated_at": "2026-07-01T12:00:00Z"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "observability.contact_point:grafana:conformance-gen-1:084b4b2311c78a996efca318e28d95ee93e6e3eddda425f0873252e64969dafd",
+        "generation_id": "canonical-generation-e90278e8634d5e0c",
+        "record_id": "cp-pd-1",
+        "scope_id": "grafana:prod",
+        "source_system": "grafana",
+        "uri": "https://grafana.example.test"
+      },
+      "stable_key": "observability.contact_point:grafana:conformance-gen-1:084b4b2311c78a996efca318e28d95ee93e6e3eddda425f0873252e64969dafd"
+    },
+    {
+      "kind": "observability.contact_point",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "collector_instance_id": "collector-grafana",
+        "contact_point_uid": "cp-slack-1",
+        "contact_settings_redacted": true,
+        "disable_resolve_message": true,
+        "generation_id": "grafana:conformance-gen-1",
+        "integration_type": "slack",
+        "is_default": true,
+        "name": "sre-slack",
+        "observed_at": "2026-07-01T16:00:00Z",
+        "provenance": {
+          "provider": "grafana",
+          "scope_id": "grafana:prod",
+          "source_instance_id": "grafana-prod"
+        },
+        "provider": "grafana",
+        "redaction_state": "applied",
+        "redaction_version": "observability-live-grafana-v1",
+        "scope_id": "grafana:prod",
+        "source_instance_id": "grafana-prod",
+        "target_identifier": "#sre-alerts",
+        "updated_at": "2026-07-01T12:00:00Z"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "observability.contact_point:grafana:conformance-gen-1:ab5f9812747a763ac4602fc95705d30ba3310e8d5063befc8ad76dd5c1876f14",
+        "generation_id": "canonical-generation-e90278e8634d5e0c",
+        "record_id": "cp-slack-1",
+        "scope_id": "grafana:prod",
+        "source_system": "grafana",
+        "uri": "https://grafana.example.test"
+      },
+      "stable_key": "observability.contact_point:grafana:conformance-gen-1:ab5f9812747a763ac4602fc95705d30ba3310e8d5063befc8ad76dd5c1876f14"
+    },
+    {
+      "kind": "observability.coverage_warning",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "collector_instance_id": "collector-grafana",
+        "freshness_state": "stale",
+        "generation_id": "grafana:conformance-gen-1",
+        "observed_at": "2026-07-01T16:00:00Z",
+        "outcome": "stale",
+        "provenance": {
+          "provider": "grafana",
+          "scope_id": "grafana:prod",
+          "source_instance_id": "grafana-prod"
+        },
+        "provider": "grafana",
+        "provider_object_uid": "rule-legacy-slo",
+        "redaction_state": "none",
+        "redaction_version": "observability-live-grafana-v1",
+        "resource_class": "alert_rule",
+        "scope_id": "grafana:prod",
+        "source_class": "observed",
+        "source_instance_id": "grafana-prod",
+        "source_kind": "grafana",
+        "warning_kind": "stale"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "observability.coverage_warning:grafana:conformance-gen-1:612fa798529fe501a807912d248d1e5a59f37fd6557620fbb209614f62b89e61",
+        "generation_id": "canonical-generation-e90278e8634d5e0c",
+        "record_id": "rule-legacy-slo",
+        "scope_id": "grafana:prod",
+        "source_system": "grafana",
+        "uri": "https://grafana.example.test"
+      },
+      "stable_key": "observability.coverage_warning:grafana:conformance-gen-1:612fa798529fe501a807912d248d1e5a59f37fd6557620fbb209614f62b89e61"
+    },
+    {
+      "kind": "observability.observed_dashboard",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "access": "proxy",
+        "collector_instance_id": "collector-grafana",
+        "datasource_type": "prometheus",
+        "declared_match_state": "not_compared",
+        "freshness_state": "current",
+        "generation_id": "grafana:conformance-gen-1",
+        "is_default": true,
+        "name_fingerprint": "sha256:82963817264a3718cf36c1189ef047fd825e649a120db818c58025c12189eeed",
+        "name_present": true,
+        "observed_at": "2026-07-01T16:00:00Z",
+        "outcome": "observed",
+        "provenance": {
+          "provider": "grafana",
+          "scope_id": "grafana:prod",
+          "source_instance_id": "grafana-prod"
+        },
+        "provider": "grafana",
+        "provider_object_uid": "prom-main",
+        "redaction_state": "applied",
+        "redaction_version": "observability-live-grafana-v1",
+        "resource_class": "datasource",
+        "resource_name": "Prom Main",
+        "sanitized_url": "https://prometheus.example.test/api",
+        "scope_id": "grafana:prod",
+        "source_class": "observed",
+        "source_instance_id": "grafana-prod",
+        "source_kind": "grafana",
+        "title": "Prom Main",
+        "url_fingerprint": "sha256:0fc60d130ac64296d7915ad0ee0f4e88becef1bf2aceb8f137e30442ee8a0d43",
+        "url_present": true,
+        "url_redacted": true
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "observability.observed_dashboard:grafana:conformance-gen-1:04ad852fe43c03090cdcc9cd2a5d12618feaee00aaec08006dc88664087a9c9f",
+        "generation_id": "canonical-generation-e90278e8634d5e0c",
+        "record_id": "prom-main",
+        "scope_id": "grafana:prod",
+        "source_system": "grafana",
+        "uri": "https://grafana.example.test"
+      },
+      "stable_key": "observability.observed_dashboard:grafana:conformance-gen-1:04ad852fe43c03090cdcc9cd2a5d12618feaee00aaec08006dc88664087a9c9f"
+    },
+    {
+      "kind": "observability.observed_dashboard",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "collector_instance_id": "collector-grafana",
+        "declared_match_state": "not_compared",
+        "freshness_state": "current",
+        "generation_id": "grafana:conformance-gen-1",
+        "observed_at": "2026-07-01T16:00:00Z",
+        "outcome": "observed",
+        "provenance": {
+          "provider": "grafana",
+          "scope_id": "grafana:prod",
+          "source_instance_id": "grafana-prod"
+        },
+        "provider": "grafana",
+        "provider_object_uid": "folder-ops",
+        "redaction_state": "applied",
+        "redaction_version": "observability-live-grafana-v1",
+        "resource_class": "folder",
+        "sanitized_url": "https://grafana.example.test/dashboards/f/folder-ops",
+        "scope_id": "grafana:prod",
+        "source_class": "observed",
+        "source_instance_id": "grafana-prod",
+        "source_kind": "grafana",
+        "title": "Operations",
+        "title_fingerprint": "sha256:358cc201f87d9dc9defd3eac467a62fae720aa99a76be8b98e0fc9b3893a427d",
+        "title_present": true,
+        "updated_at": "2026-07-01T10:00:00Z",
+        "url_fingerprint": "sha256:1220821f3980c1448f9afef78a62147c71443c9bd4e95e2d89c5e99cb15bd669",
+        "url_present": true,
+        "url_redacted": true
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "observability.observed_dashboard:grafana:conformance-gen-1:37fed8535b1104377ce370adfcc69538c612b685fb29dc68d34469a2809a538e",
+        "generation_id": "canonical-generation-e90278e8634d5e0c",
+        "record_id": "folder-ops",
+        "scope_id": "grafana:prod",
+        "source_system": "grafana",
+        "uri": "https://grafana.example.test"
+      },
+      "stable_key": "observability.observed_dashboard:grafana:conformance-gen-1:37fed8535b1104377ce370adfcc69538c612b685fb29dc68d34469a2809a538e"
+    },
+    {
+      "kind": "observability.observed_dashboard",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "collector_instance_id": "collector-grafana",
+        "datasource_names": [
+          "Prom Main"
+        ],
+        "datasource_types": [
+          "prometheus"
+        ],
+        "datasource_uids": [
+          "prom-main"
+        ],
+        "declared_match_state": "matched_declared",
+        "folder_title": "Operations",
+        "folder_uid": "folder-ops",
+        "freshness_state": "current",
+        "generation_id": "grafana:conformance-gen-1",
+        "observed_at": "2026-07-01T16:00:00Z",
+        "outcome": "observed",
+        "panel_count": 1,
+        "provenance": {
+          "provider": "grafana",
+          "scope_id": "grafana:prod",
+          "source_instance_id": "grafana-prod"
+        },
+        "provider": "grafana",
+        "provider_object_uid": "dash-checkout",
+        "redaction_state": "applied",
+        "redaction_version": "observability-live-grafana-v1",
+        "referenced_labels": [
+          {
+            "name": "namespace",
+            "values": [
+              "prod"
+            ]
+          },
+          {
+            "name": "service",
+            "values": [
+              "checkout"
+            ]
+          }
+        ],
+        "referenced_metrics": [
+          "http_requests_total"
+        ],
+        "referenced_queries": [
+          "sum(rate(http_requests_total{namespace=\"prod\",service=\"checkout\"}[5m]))"
+        ],
+        "resource_class": "dashboard",
+        "sanitized_url": "https://grafana.example.test/d/dash-checkout/checkout-overview",
+        "scope_id": "grafana:prod",
+        "source_class": "observed",
+        "source_instance_id": "grafana-prod",
+        "source_kind": "grafana",
+        "tags": [
+          "checkout",
+          "prod"
+        ],
+        "title": "Checkout Overview",
+        "title_fingerprint": "sha256:4d6ff9cc0f5bf0d0f9baf79c5727b5ab02a9cf89a4c343bf59dcf9b8cf82fa44",
+        "title_present": true,
+        "updated_at": "2026-07-01T14:00:00Z",
+        "url_fingerprint": "sha256:e76ca9aa02b807cd8b0e915492937cca63ba2b60c556e499064868ba9a17bb61",
+        "url_present": true,
+        "url_redacted": true
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "observability.observed_dashboard:grafana:conformance-gen-1:b7cf52a90b5d60d59b7e287fe9787b1b2b41cbdf80073154c2d52e51730af437",
+        "generation_id": "canonical-generation-e90278e8634d5e0c",
+        "record_id": "dash-checkout",
+        "scope_id": "grafana:prod",
+        "source_system": "grafana",
+        "uri": "https://grafana.example.test"
+      },
+      "stable_key": "observability.observed_dashboard:grafana:conformance-gen-1:b7cf52a90b5d60d59b7e287fe9787b1b2b41cbdf80073154c2d52e51730af437"
+    },
+    {
+      "kind": "observability.observed_rule",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "active_alert_count": 1,
+        "alert_rule_uid": "rule-high-err",
+        "annotations": {
+          "runbook_url": "https://runbooks.example.test/checkout-5xx",
+          "summary": "Checkout 5xx rate above 1%"
+        },
+        "collector_instance_id": "collector-grafana",
+        "condition": "B",
+        "datasource_uid": "prom-main",
+        "datasource_uids": [
+          "prom-main"
+        ],
+        "declared_match_state": "not_compared",
+        "exec_err_state": "Alerting",
+        "expression": "sum(rate(http_requests_total{namespace=\"prod\",service=\"checkout\",status=~\"5..\"}[5m]))",
+        "folder_title": "Operations",
+        "folder_uid": "folder-ops",
+        "for": "5m",
+        "freshness_state": "current",
+        "generation_id": "grafana:conformance-gen-1",
+        "group_name": "checkout-slo",
+        "labels": {
+          "namespace": "prod",
+          "service": "checkout",
+          "severity": "critical"
+        },
+        "no_data_state": "NoData",
+        "observed_at": "2026-07-01T16:00:00Z",
+        "outcome": "observed",
+        "provenance": {
+          "provider": "grafana",
+          "scope_id": "grafana:prod",
+          "source_instance_id": "grafana-prod"
+        },
+        "provider": "grafana",
+        "query_model_redacted": true,
+        "redaction_state": "applied",
+        "redaction_version": "observability-live-grafana-v1",
+        "referenced_labels": [
+          {
+            "name": "namespace",
+            "values": [
+              "prod"
+            ]
+          },
+          {
+            "name": "service",
+            "values": [
+              "checkout"
+            ]
+          }
+        ],
+        "referenced_metrics": [
+          "http_requests_total"
+        ],
+        "resource_class": "alert_rule",
+        "rule_group": "checkout-slo",
+        "sanitized_url": "https://grafana.example.test/alerting/grafana/rule-high-err/view",
+        "scope_id": "grafana:prod",
+        "source_class": "observed",
+        "source_instance_id": "grafana-prod",
+        "source_kind": "grafana",
+        "state": "firing",
+        "title": "High Error Rate",
+        "title_fingerprint": "sha256:fbb2aa2e36bfc9ec63dec005d70538dda5b4b77d29f90b4ba513ab34611a8843",
+        "title_present": true,
+        "updated_at": "2026-07-01T15:00:00Z"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "observability.observed_rule:grafana:conformance-gen-1:43c0ba72019032b2e67d22300478a35ce50307e669b57cb80277d6de23f06d3b",
+        "generation_id": "canonical-generation-e90278e8634d5e0c",
+        "record_id": "rule-high-err",
+        "scope_id": "grafana:prod",
+        "source_system": "grafana",
+        "uri": "https://grafana.example.test"
+      },
+      "stable_key": "observability.observed_rule:grafana:conformance-gen-1:43c0ba72019032b2e67d22300478a35ce50307e669b57cb80277d6de23f06d3b"
+    },
+    {
+      "kind": "observability.observed_rule",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "alert_rule_uid": "rule-legacy-slo",
+        "collector_instance_id": "collector-grafana",
+        "condition": "A",
+        "datasource_uid": "prom-main",
+        "datasource_uids": [
+          "prom-main"
+        ],
+        "declared_match_state": "not_compared",
+        "exec_err_state": "Error",
+        "expression": "up{service=\"checkout\"}",
+        "folder_title": "Operations",
+        "folder_uid": "folder-ops",
+        "for": "10m",
+        "freshness_state": "stale",
+        "generation_id": "grafana:conformance-gen-1",
+        "group_name": "checkout-slo",
+        "labels": {
+          "service": "checkout",
+          "severity": "warning"
+        },
+        "no_data_state": "OK",
+        "observed_at": "2026-07-01T16:00:00Z",
+        "outcome": "stale",
+        "provenance": {
+          "provider": "grafana",
+          "scope_id": "grafana:prod",
+          "source_instance_id": "grafana-prod"
+        },
+        "provider": "grafana",
+        "query_model_redacted": true,
+        "redaction_state": "applied",
+        "redaction_version": "observability-live-grafana-v1",
+        "referenced_labels": [
+          {
+            "name": "service",
+            "values": [
+              "checkout"
+            ]
+          }
+        ],
+        "referenced_metrics": [
+          "up"
+        ],
+        "resource_class": "alert_rule",
+        "rule_group": "checkout-slo",
+        "sanitized_url": "https://grafana.example.test/alerting/grafana/rule-legacy-slo/view",
+        "scope_id": "grafana:prod",
+        "source_class": "observed",
+        "source_instance_id": "grafana-prod",
+        "source_kind": "grafana",
+        "title": "Legacy SLO Rule",
+        "title_fingerprint": "sha256:17069cb807f9193c65b95b85113666f5b7a0e04fe41dd9561b5559680c8f524c",
+        "title_present": true,
+        "updated_at": "2026-06-01T00:00:00Z"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "observability.observed_rule:grafana:conformance-gen-1:e251aa4baf985ef6e327702064d659f5a9a36b0012bec563ff1ebdd01abb8a6e",
+        "generation_id": "canonical-generation-e90278e8634d5e0c",
+        "record_id": "rule-legacy-slo",
+        "scope_id": "grafana:prod",
+        "source_system": "grafana",
+        "uri": "https://grafana.example.test"
+      },
+      "stable_key": "observability.observed_rule:grafana:conformance-gen-1:e251aa4baf985ef6e327702064d659f5a9a36b0012bec563ff1ebdd01abb8a6e"
+    },
+    {
+      "kind": "observability.source_instance",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "active_alert_count": 1,
+        "collector_instance_id": "collector-grafana",
+        "contact_point_count": 2,
+        "freshness_state": "current",
+        "generation_id": "grafana:conformance-gen-1",
+        "name": "grafana-prod",
+        "observed_at": "2026-07-01T16:00:00Z",
+        "outcome": "observed",
+        "pages_fetched": 8,
+        "partial": false,
+        "provenance": {
+          "provider": "grafana",
+          "scope_id": "grafana:prod",
+          "source_instance_id": "grafana-prod"
+        },
+        "provider": "grafana",
+        "redaction_state": "none",
+        "redaction_version": "observability-live-grafana-v1",
+        "resource_count": 3,
+        "rule_count": 2,
+        "sanitized_url": "https://grafana.example.test",
+        "scope_id": "grafana:prod",
+        "source_class": "observed",
+        "source_instance_id": "grafana-prod",
+        "source_kind": "grafana",
+        "truncated": false,
+        "warning_count": 1
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "observability.source_instance:grafana:conformance-gen-1:31df8615dd3b1009ede9a80c5d99b0b24313b11b5c3ee62aeccf9edc350fb628",
+        "generation_id": "canonical-generation-e90278e8634d5e0c",
+        "record_id": "grafana-prod",
+        "scope_id": "grafana:prod",
+        "source_system": "grafana",
+        "uri": "https://grafana.example.test"
+      },
+      "stable_key": "observability.source_instance:grafana:conformance-gen-1:31df8615dd3b1009ede9a80c5d99b0b24313b11b5c3ee62aeccf9edc350fb628"
+    }
+  ],
+  "generation": {
+    "freshness_hint": "grafana_observed_metadata:dfecf7c1150e0799458dfb2e9a00a59d7782ff533aba0856186e228b6b068485",
+    "id": "canonical-generation-e90278e8634d5e0c",
+    "observed_at": "2000-01-01T00:00:00Z"
+  },
+  "protocol_version": "collector-sdk/v1alpha1",
+  "state": "complete"
+}

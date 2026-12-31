@@ -31,13 +31,14 @@ the `lint` lane); split before approaching the limit.
 
 ## What CI runs on your PR
 
-`.github/workflows/ci.yml` runs `docs-check` unconditionally on every PR,
-push, schedule, and dispatch (enforcing `README.md`, `AGENTS.md`,
-`docs/reference/telemetry.md`, `doc.go`, and markdown links), and picks
-code/image/security lanes by changed paths: docs-only PRs run `docs-check`
-only, Go changes run `lint`/`test`/`race`, fixture files tests read run
-`test`, dependency changes add `govulncheck`, shell scripts run `shell`, and
-anything unclassified (the `misc` catch-all, e.g. `Makefile`) runs
-`lint`/`test`/`race`. Pushes, schedules, and dispatches run every lane.
-`ci-complete` is the only required context — it passes when path-gated lanes
-were legitimately skipped.
+`.github/workflows/ci.yml` runs `docs-check` and `public-hygiene`
+unconditionally on every PR, push, schedule, and dispatch (enforcing
+`README.md`, `AGENTS.md`, `docs/reference/telemetry.md`, `doc.go`, markdown
+links, and public-surface hygiene), and picks code/image/security lanes by
+changed paths: docs-only PRs run `docs-check` and `public-hygiene` only, Go
+changes run `lint`/`test`/`conformance`/`race`, fixture files tests read run
+`test`/`conformance`, dependency changes add `govulncheck`, shell scripts run
+`shell`, and anything unclassified (the `misc` catch-all, e.g. `Makefile`)
+runs `lint`/`test`/`conformance`/`race`. Pushes, schedules, and dispatches
+run every lane. `ci-complete` is the only required context — it passes when
+path-gated lanes were legitimately skipped.

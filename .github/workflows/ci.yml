@@ -1,28 +1,31 @@
 # CI gates for eshu-collector-grafana (org gate contract).
 #
-# Frozen job names: changes, docs-check, lint, test, race, image, shell,
-# govulncheck, govulncheck-report, gosec, gosec-sarif, ci-complete.
+# Frozen job names: changes, docs-check, public-hygiene, lint, test,
+# conformance, race, image, shell, govulncheck, govulncheck-report, gosec,
+# gosec-sarif, ci-complete.
 # ci-complete is the ONLY context the main ruleset requires:
 # it fails if a needed lane failed and passes when path-gated lanes were
-# legitimately skipped (for example, docs-only PRs run docs-check only). A
-# later move of lane bodies to eshu-hq/.github reusable workflows keeps these
-# names, so branch protection never churns.
+# legitimately skipped (for example, docs-only PRs run docs-check and
+# public-hygiene only). A later move of lane bodies to eshu-hq/.github
+# reusable workflows keeps these names, so branch protection never churns.
 #
 # Path selection for code/image/security lanes happens once, in `changes`
-# (dorny/paths-filter); `docs-check` runs unconditionally on every event. A PR
-# only pays for path-gated lanes its paths can affect:
-#   docs only (*.md, LICENSE) .... docs-check only, ci-complete succeeds
-#   Go sources (**/*.go) .......... lint, test, race (+ coverage artifact)
+# (dorny/paths-filter); `docs-check` and `public-hygiene` run unconditionally
+# on every event. A PR only pays for path-gated lanes its paths can affect:
+#   docs only (*.md, LICENSE) .... docs-check + public-hygiene only,
+#                                  ci-complete succeeds
+#   Go sources (**/*.go) .......... lint, test, conformance, race
+#                                   (+ coverage artifact)
 #   fixtures (testdata/**, **/*.json|yaml|yml, manifest.yaml,
-#     *.example.*) ................ test only (files tests read; none exist
-#                                  today, so this class is future-proofing)
-#   go.mod/go.sum/.golangci.yml .... lint, test, race, govulncheck
-#   .github/workflows/** .......... actionlint, plus lint, test, race
+#     *.example.*) ................ test, conformance (files tests read)
+#   go.mod/go.sum/.golangci.yml .... lint, test, conformance, race, govulncheck
+#   .github/workflows/** .......... actionlint, plus lint, test, conformance,
+#                                   race
 #   shell (**/*.sh, none today) .... shell only
 #   image (Dockerfile, .dockerignore) .. image only (build + shape proof,
 #                                        no push; publishing is image-publish)
 #   anything else (Makefile, .github/dependabot.yml, future files):
-#     the `misc` catch-all runs lint, test, race (fail closed per the epic).
+#     the `misc` catch-all runs lint, test, conformance, race (fail closed).
 # Pushes, schedules, and dispatches skip `changes` and run every lane: each
 # lane treats a non-successful changes result as "run" (fail closed), so no
 # event can go green with zero lanes on real changes. Scheduled govulncheck
@@ -90,8 +93,9 @@ jobs:
             go:
               - '**/*.go'
             fixtures:
-              # Files tests may read that are not Go sources (manifest.yaml,
-              # grant.example.json, config.example.yaml), wired to `test`.
+              # Files tests read that are not Go sources (testdata/**,
+              # manifest.yaml, grant.example.json, config.example.yaml),
+              # wired to `test` and `conformance`.
               - 'testdata/**'
               - '**/*.json'
               - '**/*.yaml'
@@ -110,10 +114,10 @@ jobs:
               - 'Dockerfile'
               - '.dockerignore'
             misc:
-              # Fail closed per the epic: anything not classified above runs
-              # lint+test+race. Docs stay negated so docs-only PRs keep
-              # skipping every lane; every classified pattern is negated too
-              # so narrow lanes (fixtures/shell/image) keep their shape.
+              # Fail closed: anything not classified above runs
+              # lint+test+conformance+race. Docs stay negated so docs-only PRs
+              # keep skipping code lanes; every classified pattern is negated
+              # too so narrow lanes (fixtures/shell/image) keep their shape.
               - '**'
               - '!**/*.md'
               - '!LICENSE*'
@@ -191,6 +195,21 @@ jobs:
         run: go build ./...
       - name: Test
         run: go test ./... -count=1
+
+  conformance:
+    needs: [changes]
+    if: always() && (needs.changes.result != 'success' || needs.changes.outputs.go == 'true' || needs.changes.outputs.fixtures == 'true' || needs.changes.outputs.deps == 'true' || needs.changes.outputs.workflow == 'true' || needs.changes.outputs.misc == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Producer fixture conformance
+        run: go test ./... -run TestProducerFixtureConformance -count=1
 
   race:
     needs: [changes]
@@ -325,7 +344,7 @@ jobs:
     timeout-minutes: 5
     # The only job with issues:write. A checkout is required even though
     # the report arrives via the run artifact: `gh run download` resolves
-    # the repo from the git remote and fails without a git dir (see #11).
+    # the repo from the git remote and fails without a git dir.
     # workflow_dispatch also runs this job (issue filing stays
     # schedule-only) so the download path gets pre-merge proof.
     permissions:
@@ -419,7 +438,7 @@ jobs:
     # The only job with security-events:write. A checkout is required even
     # though the SARIF report arrives via the run artifact: `gh run
     # download` resolves the repo from the git remote and fails without a
-    # git dir (see #11). workflow_dispatch also runs this job so the
+    # git dir. workflow_dispatch also runs this job so the
     # download path gets pre-merge proof.
     permissions:
       contents: read
@@ -441,16 +460,22 @@ jobs:
     name: docs-check
     permissions:
       contents: read
-    uses: eshu-hq/.github/.github/workflows/docs-check.yml@84ec542767d3c917279e78f09f7a8b15092ce055
+    uses: eshu-hq/.github/.github/workflows/docs-check.yml@343f038577d14aee2ea588ee4b85827cc0467a9c
     with:
       require-readme: true
       require-agents-md: true
       require-telemetry-doc: true
       require-doc-go: true
 
+  public-hygiene:
+    name: public-hygiene
+    permissions:
+      contents: read
+    uses: eshu-hq/.github/.github/workflows/public-hygiene.yml@343f038577d14aee2ea588ee4b85827cc0467a9c
+
   ci-complete:
     if: always()
-    needs: [changes, docs-check, lint, test, race, shell, govulncheck, govulncheck-report, gosec, gosec-sarif, image]
+    needs: [changes, docs-check, public-hygiene, lint, test, conformance, race, shell, govulncheck, govulncheck-report, gosec, gosec-sarif, image]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
