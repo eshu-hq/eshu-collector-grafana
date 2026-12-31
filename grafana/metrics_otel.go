@@ -26,10 +26,10 @@ const MetricsPrefix = "eshu_dp_grafana_"
 // allowlists (BoundedProvider, BoundedStatusClass, BoundedFactKind), so a
 // hostile provider, status, or kind string can never inject an unbounded
 // or leaky series label; no URL, token, or provider body is ever
-// recorded. The recorder is built per claim with the claim context, so it
-// needs no internal locking beyond the OTEL SDK's own.
+// recorded. Each recording method takes the caller's context directly, so
+// the recorder carries no per-call state and needs no internal locking
+// beyond the OTEL SDK's own.
 type OTELMetricsRecorder struct {
-	ctx          context.Context
 	fetchTotal   otelmetric.Int64Counter
 	fetchSeconds otelmetric.Float64Histogram
 	rateLimited  otelmetric.Int64Counter
@@ -38,17 +38,13 @@ type OTELMetricsRecorder struct {
 	retries      otelmetric.Int64Counter
 }
 
-// NewOTELMetricsRecorder creates the eshu_dp_grafana_* instruments on meter
-// and returns a recorder attributing observations to ctx. A nil meter is an
-// error; a nil ctx records against the background context.
-func NewOTELMetricsRecorder(meter otelmetric.Meter, ctx context.Context) (*OTELMetricsRecorder, error) {
+// NewOTELMetricsRecorder creates the eshu_dp_grafana_* instruments on meter.
+// A nil meter is an error.
+func NewOTELMetricsRecorder(meter otelmetric.Meter) (*OTELMetricsRecorder, error) {
 	if meter == nil {
 		return nil, fmt.Errorf("grafana: OTEL metrics recorder requires a non-nil Meter")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	r := &OTELMetricsRecorder{ctx: ctx}
+	r := &OTELMetricsRecorder{}
 	var err error
 	if r.fetchTotal, err = meter.Int64Counter(MetricsPrefix+"fetch_total",
 		otelmetric.WithDescription("Bounded Grafana provider fetches by provider and status class."), otelmetric.WithUnit("{fetch}")); err != nil {
@@ -78,41 +74,50 @@ func NewOTELMetricsRecorder(meter otelmetric.Meter, ctx context.Context) (*OTELM
 	return r, nil
 }
 
+func metricsContext(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
+}
+
 // RecordFetch records one fetch counter delta and its latency histogram.
-func (r *OTELMetricsRecorder) RecordFetch(provider string, statusClass string, latency time.Duration) {
+func (r *OTELMetricsRecorder) RecordFetch(ctx context.Context, provider string, statusClass string, latency time.Duration) {
 	if r == nil {
 		return
 	}
+	ctx = metricsContext(ctx)
 	attrs := otelmetric.WithAttributes(
 		attribute.String("provider", BoundedProvider(provider)),
 		attribute.String("status_class", BoundedStatusClass(statusClass)),
 	)
-	r.fetchTotal.Add(r.ctx, 1, attrs)
+	r.fetchTotal.Add(ctx, 1, attrs)
 	if latency >= 0 {
-		r.fetchSeconds.Record(r.ctx, latency.Seconds(), attrs)
+		r.fetchSeconds.Record(ctx, latency.Seconds(), attrs)
 	}
 }
 
 // RecordRateLimited records provider-throttled requests.
-func (r *OTELMetricsRecorder) RecordRateLimited(provider string, count int) {
+func (r *OTELMetricsRecorder) RecordRateLimited(ctx context.Context, provider string, count int) {
 	if r == nil || count <= 0 {
 		return
 	}
-	r.rateLimited.Add(r.ctx, int64(count), otelmetric.WithAttributes(
+	r.rateLimited.Add(metricsContext(ctx), int64(count), otelmetric.WithAttributes(
 		attribute.String("provider", BoundedProvider(provider)),
 	))
 }
 
 // RecordFactsEmitted records emitted facts by kind.
-func (r *OTELMetricsRecorder) RecordFactsEmitted(provider string, counts map[string]int64) {
+func (r *OTELMetricsRecorder) RecordFactsEmitted(ctx context.Context, provider string, counts map[string]int64) {
 	if r == nil {
 		return
 	}
+	ctx = metricsContext(ctx)
 	for kind, count := range counts {
 		if count <= 0 {
 			continue
 		}
-		r.factsEmitted.Add(r.ctx, count, otelmetric.WithAttributes(
+		r.factsEmitted.Add(ctx, count, otelmetric.WithAttributes(
 			attribute.String("provider", BoundedProvider(provider)),
 			attribute.String("kind", BoundedFactKind(kind)),
 		))
@@ -120,21 +125,21 @@ func (r *OTELMetricsRecorder) RecordFactsEmitted(provider string, counts map[str
 }
 
 // RecordRedactions records metadata-only redactions applied.
-func (r *OTELMetricsRecorder) RecordRedactions(provider string, count int) {
+func (r *OTELMetricsRecorder) RecordRedactions(ctx context.Context, provider string, count int) {
 	if r == nil || count <= 0 {
 		return
 	}
-	r.redactions.Add(r.ctx, int64(count), otelmetric.WithAttributes(
+	r.redactions.Add(metricsContext(ctx), int64(count), otelmetric.WithAttributes(
 		attribute.String("provider", BoundedProvider(provider)),
 	))
 }
 
 // RecordRetries records provider request retries.
-func (r *OTELMetricsRecorder) RecordRetries(provider string, count int) {
+func (r *OTELMetricsRecorder) RecordRetries(ctx context.Context, provider string, count int) {
 	if r == nil || count <= 0 {
 		return
 	}
-	r.retries.Add(r.ctx, int64(count), otelmetric.WithAttributes(
+	r.retries.Add(metricsContext(ctx), int64(count), otelmetric.WithAttributes(
 		attribute.String("provider", BoundedProvider(provider)),
 	))
 }
