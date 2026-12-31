@@ -43,7 +43,7 @@ On any committed `partial` result or degraded `complete` result (or missing/unus
 | `partial`, truncated read, API/coverage-loss or unrecognized/unrepresented warning, or unusable digest | `partial` or `complete` with facts | `{"cursor_value": "grafana-unconfirmed"}` (sentinel advance, no metadata) | `advanced` (`other`) (or `ignored_invalid` with its `InvalidReason*` token if the injected cursor was malformed) |
 | `retryable` or `terminal` | failure result | never emitted | none (or `ignored_invalid` with its `InvalidReason*` token if an injected `host_scope_cursor` was malformed before the failure) |
 
-Under `eshu-sdk/collector/scopecursor` `v0.6.0`, `scopecursor.LogDecisionContext` preserves only the SDK `InvalidReason*` tokens (`not_object`, `decode_failed`, `bounds_exceeded`, `invalid_timestamp`, `invalid_metadata`) on `scope_cursor` stderr records; all non-`InvalidReason*` cursor reasons (`unconfirmed`, `guard_mismatch`, `age_cap`, `content_changed`) normalize to `"other"`.
+Under `eshu-sdk/collector/scopecursor` `v0.6.1`, `scopecursor.LogDecisionContext` preserves only the SDK `InvalidReason*` tokens (`not_object`, `decode_failed`, `bounds_exceeded`, `invalid_timestamp`, `invalid_metadata`) on `scope_cursor` stderr records; all non-`InvalidReason*` cursor reasons (`unconfirmed`, `guard_mismatch`, `age_cap`, `content_changed`) normalize to `"other"`.
 
 Active alerts and informational warnings are part of the digest, so a scope with firing or pending alerts or changing staleness changes digest and collects in full; the 24-hour age cap bounds how long an unchanged result can stand in for a full emit.
 
