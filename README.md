@@ -60,7 +60,7 @@ Build a source with `grafana.NewClaimedSource`, then call `Collect(ctx, claim, g
 
 ## Required permissions and least-privilege token scopes
 
-`eshu-collector-grafana` authenticates to Grafana with **Bearer token authentication only** (`Authorization: Bearer <token>`). Basic auth, inline credentials in `base_url`, and unauthenticated requests are rejected before any HTTP call; an empty token fails source construction.
+`eshu-collector-grafana` authenticates to Grafana with **Bearer token authentication only** (`Authorization: Bearer <token>`). Basic auth, inline credentials in `base_url`, non-loopback `http://` URLs (`https://` is required for non-loopback hosts), and unauthenticated requests are rejected before any HTTP call; an empty token fails source construction.
 
 Create a dedicated **Grafana Service Account** and generate a Service Account token (`glsa_...`) with read-only access:
 
@@ -107,7 +107,7 @@ Package comments in [`doc.go`](doc.go), [`grafana/doc.go`](grafana/doc.go), and 
 
 ## Development
 
-Run `make ci` before pushing. That runs lint, unit tests, and the race lane with its coverage floor. Details are in [CONTRIBUTING.md](CONTRIBUTING.md).
+Run `make ci` before pushing. That runs lint, unit tests (including the offline producer-fixture conformance check `go test -v -count=1 -run TestProducerFixtureConformance ./...`), and the race lane with its coverage floor. Details are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Contributing, security, and license
 

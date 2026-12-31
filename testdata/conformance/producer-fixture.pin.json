@@ -1,0 +1,14 @@
+{
+  "schema_version": "eshu.collector.producer_fixture_pin.v1",
+  "fixture_path": "testdata/conformance/producer-fixture.json",
+  "sha256": "e2dd6ba4891314329b310a0cd37fbeec6d95b98432c80ad7d3d72ac51d09641d",
+  "fact_count": 10,
+  "fact_kinds": [
+    "observability.active_alert",
+    "observability.contact_point",
+    "observability.coverage_warning",
+    "observability.observed_dashboard",
+    "observability.observed_rule",
+    "observability.source_instance"
+  ]
+}
