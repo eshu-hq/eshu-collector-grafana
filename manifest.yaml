@@ -18,7 +18,7 @@ spec:
     adapter: process
   artifacts:
     - platform: linux/amd64
-      image: ghcr.io/eshu-hq/eshu-collector-grafana@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      image: ghcr.io/eshu-hq/eshu-collector-grafana@sha256:9c50b7311cf80b25ce68b9cf623f8e630d03d73c9dcdbec7cd4fe4d0a7fa3c27
   emittedFacts:
     - kind: observability.source_instance
       payloadSchemaRef: observability.source_instance
