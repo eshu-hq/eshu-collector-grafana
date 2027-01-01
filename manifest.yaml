@@ -4,7 +4,7 @@ metadata:
   id: dev.eshu.collector.grafana
   name: Grafana collector
   publisher: eshu-hq
-  version: 0.2.0
+  version: 0.2.1
 spec:
   # >=0.1.1 rejects core v0.1.0, which predates host scope cursor support and would
   # fail closed on this collector's host scope cursor output; it still admits
@@ -56,5 +56,9 @@ spec:
         - 1.0.0
       sourceConfidence:
         - reported
+  consumerContracts:
+    reducer:
+      phases:
+        - observability_coverage_correlation
   telemetry:
     metricsPrefix: eshu_dp_grafana_

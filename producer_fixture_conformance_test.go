@@ -135,10 +135,14 @@ func TestProducerFixtureConformance(t *testing.T) {
 		return res, nil
 	}
 
+	manifest := loadConformanceManifest(t)
 	opts := conformance.VerifyProducerFixtureOptions{
 		ProducerFixtureOptions: conformance.ProducerFixtureOptions{
 			PayloadSchemas:          fixturepack.Schemas(),
 			Contract:                &contract,
+			Manifest:                &manifest,
+			CoreFacts:               trustedCoreFacts(manifest),
+			ReservedFactKinds:       FactKinds(),
 			EnforcePlaceholderHosts: true,
 			HostRewrites: map[string]string{
 				ts.URL: conformanceGrafanaBaseURL,

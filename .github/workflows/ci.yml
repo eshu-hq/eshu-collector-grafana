@@ -23,7 +23,7 @@
 #                                   race
 #   shell (**/*.sh, none today) .... shell only
 #   image (Dockerfile, .dockerignore) .. image only (build + shape proof,
-#                                        no push; publishing is image-publish)
+#                                        no push; publishing is release.yml)
 #   anything else (Makefile, .github/dependabot.yml, future files):
 #     the `misc` catch-all runs lint, test, conformance, race (fail closed).
 # Pushes, schedules, and dispatches skip `changes` and run every lane: each
@@ -257,7 +257,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Build-only proof of the shipped Dockerfile (no push; publishing
-      # lives in image-publish.yml). An image-only PR runs this lane and
+      # lives in release.yml). An image-only PR runs this lane and
       # nothing else.
       - name: Build the collector image
         run: docker build -t eshu-collector-grafana:ci .
