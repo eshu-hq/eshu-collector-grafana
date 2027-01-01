@@ -118,15 +118,14 @@ func TestManifestDeclaresTheFourGrafanaKinds(t *testing.T) {
 		if !isPlaceholderImage(artifact.Image) {
 			t.Fatalf("artifact image %q is not the placeholder digest: do not commit a real digest "+
 				"(the manifest is embedded in the image, so it would belong to an older build); "+
-				"the release workflow stamps the deployed digest when it lands", artifact.Image)
+				"stamp the deployed one with collector seed --image-ref", artifact.Image)
 		}
 	}
 }
 
-// placeholderDigest is the artifact digest the repository manifest carries
-// until a release workflow lands. manifest.yaml is go:embed'ed into the
-// binary, so a digest written into it would belong to an older build than
-// the image that embeds it.
+// placeholderDigest is the artifact digest the repository manifest carries.
+// manifest.yaml is go:embed'ed into the binary, so a digest written into it
+// would belong to an older build than the image that embeds it.
 const placeholderDigest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
 
 // isPlaceholderImage reports whether image names the placeholder digest.

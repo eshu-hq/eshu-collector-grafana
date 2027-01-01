@@ -102,4 +102,4 @@ make test   # go build ./... and go test ./... -count=1
 make race   # race tests plus the coverage floor (91.5%)
 ```
 
-CI in `.github/workflows/ci.yml` is authoritative, and `make ci` is the local floor before push. The `image` lane builds `Dockerfile`, and `.github/workflows/image-publish.yml` publishes tagged releases; both are checked by `ci_image_lane_test.go`. When editing fetch or envelope logic, keep `grafana/extraction_prep_mirror_test.go`, `grafana/extraction_prep_golden_test.go`, and `TestCollectEmitsValidatorCleanResult` green without weakening assertions.
+CI in `.github/workflows/ci.yml` is authoritative, and `make ci` is the local floor before push. The `image` lane builds `Dockerfile` and is checked by `ci_image_lane_test.go`. `.github/workflows/release.yml` publishes the image on pushes to `main` and on version tags; a version tag must match `metadata.version` in `manifest.yaml` and point at the protected `main` head. When editing fetch or envelope logic, keep `grafana/extraction_prep_mirror_test.go`, `grafana/extraction_prep_golden_test.go`, and `TestCollectEmitsValidatorCleanResult` green without weakening assertions.

@@ -31,8 +31,8 @@ func validTestGrant() Grant {
 func TestCheckAcceptsDraftShapedGrant(t *testing.T) {
 	t.Parallel()
 
-	if Version != "0.2.0" {
-		t.Fatalf("Version = %q, want 0.2.0", Version)
+	if Version != "0.2.1" {
+		t.Fatalf("Version = %q, want 0.2.1", Version)
 	}
 	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 	if err := Check(validTestGrant(), now); err != nil {
